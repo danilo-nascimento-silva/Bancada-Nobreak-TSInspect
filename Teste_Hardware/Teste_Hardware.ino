@@ -325,22 +325,23 @@ void relatorio(bool completo) {
 
 void csvAC(const LeituraAC &d) {
   if (d.ok) Serial.printf(",%.1f,%.3f,%.1f,%.3f,%.1f,%.2f", d.v, d.a, d.w, d.kwh, d.hz, d.fp);
-  else Serial.print(",,,,,,");
+  else Serial.print(",0.0,0.000,0.0,0.000,0.0,0.00");   // sem leitura: ver coluna _ok
 }
 
 void imprimirCSV() {
   if (nAmostras == 0) { Serial.println("Nenhum ensaio na memoria."); return; }
   Serial.println("----- INICIO CSV -----");
   Serial.println("tempo_ms,etapa,rede,carga,ent_V,ent_A,ent_W,ent_kWh,ent_Hz,ent_FP,"
-                 "sai_V,sai_A,sai_W,sai_kWh,sai_Hz,sai_FP,bat_V,bat_A,bat_W,bat_overflow");
+                 "sai_V,sai_A,sai_W,sai_kWh,sai_Hz,sai_FP,bat_V,bat_A,bat_W,bat_overflow,ent_ok,sai_ok,bat_ok");
   for (int i = 0; i < nAmostras; i++) {
     Amostra &m = amostras[i];
     Serial.printf("%lu,%d,%d,%d", (unsigned long)m.ms, m.etapa, m.rede, m.carga);
     csvAC(m.ent);
     csvAC(m.sai);
     if (m.bat.ok) Serial.printf(",%.3f,%.3f,%.2f,%d", m.bat.v, m.bat.a, m.bat.w, m.bat.overflow);
-    else Serial.print(",,,,");
-    Serial.println();
+    else Serial.print(",0.000,0.000,0.00,0");
+    // 1 = leitura valida; 0 = sem leitura (os zeros acima nao sao medicao)
+    Serial.printf(",%d,%d,%d\n", m.ent.ok, m.sai.ok, m.bat.ok);
   }
   Serial.println("----- FIM CSV -----");
 }

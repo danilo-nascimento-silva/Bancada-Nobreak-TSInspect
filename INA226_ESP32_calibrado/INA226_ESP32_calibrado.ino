@@ -10,7 +10,7 @@
 #include <Wire.h>
 #include <INA226_WE.h>
 
-#define I2C_ADDRESS 0x50
+#define I2C_ADDRESS 0x44
 #define SDA_PIN 21
 #define SCL_PIN 22
 

@@ -2,7 +2,7 @@
 
 Firmware para ESP32 que testa o hardware de uma bancada de ensaio de nobreak. Ele aciona a rede, a carga e o botão do nobreak, e mede entrada, saída e bateria. Toda a operação é feita pelo Monitor Serial.
 
-> **Status:** o código compila, mas ainda não foi validado no hardware. Os valores medidos não são aprovados nem reprovados automaticamente.
+> **Status:** testado em bancada. Os valores medidos não são aprovados nem reprovados automaticamente.
 
 ## ⚠️ Segurança
 
@@ -25,10 +25,12 @@ Firmware para ESP32 que testa o hardware de uma bancada de ensaio de nobreak. El
 | Relé IN2: carga | GPIO 26 |
 | Relé IN3: botão do nobreak | GPIO 32 |
 | Relé IN4: reserva (sempre OFF) | GPIO 33 |
-| PZEM RX / TX | GPIO 16 / 17 |
+| ESP32 RX / TX dos PZEM | GPIO 19 / 18 |
 | PZEM de entrada / saída | `0x06` / `0x07` |
 | INA226 SDA / SCL | GPIO 21 / 22 |
 | INA226 | `0x44` |
+
+Para desenhar o circuito, veja [PINAGEM.md](PINAGEM.md).
 
 O PZEM de entrada fica antes do relé de rede. Por isso, com a rede cortada, a tensão continua aparecendo e só a corrente cai.
 
@@ -128,14 +130,29 @@ Se um sensor parar de responder, o programa avisa e o ensaio continua.
 
 Os dados ficam na RAM e se perdem quando o ESP32 reinicia. Reabrir o Monitor Serial pode reiniciá-lo.
 
+As colunas `ent_ok`, `sai_ok` e `bat_ok` valem `1` com leitura válida e `0` sem leitura. Sem leitura, o valor gravado é zero e **não é uma medição**.
+
+### Ver os gráficos
+
+A página em `raspberry/` mostra o CSV em gráficos e precisa só do Python 3. Na pasta do projeto:
+
+```bash
+python raspberry/servidor.py
+```
+
+No Raspberry Pi, use `python3`. Abra `http://localhost:8080`. Mais detalhes em [raspberry/README.md](raspberry/README.md).
+
 ## Estrutura do projeto
 
 | Caminho | Conteúdo |
 |---|---|
 | `Teste_Hardware/` | Firmware da bancada |
 | `libraries/` | Bibliotecas usadas |
-| `Algoritmo_Pzem004t.ino` | Exemplo de leitura dos PZEM |
-| `INA226_ESP32_calibrado.ino` | Exemplo calibrado do INA226 |
+| `raspberry/` | Página de gráficos dos resultados |
+| `PINAGEM.md` | Relação de IOs para o desenho do circuito |
+| `teste_ina/` | Varredura I²C e identificação do INA226 |
+| `Algoritmo_Pzem004t.ino` | Exemplo de leitura dos PZEM (usa os pinos 16/17 e os endereços `0x05`/`0x06`) |
+| `INA226_ESP32_calibrado/` | Exemplo calibrado do INA226 |
 | `Contexto.md` | Contexto do projeto completo (ESP32 e Raspberry Pi) |
 
 O `Contexto.md` descreve a versão com Raspberry Pi e adota o sinal oposto para a corrente da bateria. Neste firmware vale a convenção descrita acima.
