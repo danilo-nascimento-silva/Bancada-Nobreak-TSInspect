@@ -34,6 +34,7 @@ Os ensaios ficam em `raspberry/dados/`, um CSV por ensaio, e nunca são sobrescr
 - Faixa cinza: rede cortada.
 - Sem leitura: a curva desce a zero e a página avisa. Esses zeros não entram nas médias nem no resumo.
 - No CSV, `ent_ok`, `sai_ok` e `bat_ok` valem `1` com leitura válida e `0` sem leitura. CSVs antigos, sem essas colunas, continuam aceitos.
+- Faixa amarela: pausa por porta aberta. Linha vermelha: parada de emergência. No CSV, `evento` vale `0` normal, `1` pausa, `2` retomada e `3` emergência.
 - `▲`: overflow na corrente da bateria; o valor real pode ser maior.
 - Corrente e potência da bateria: positivo é descarga, negativo é carga.
 - Transferências mais rápidas que o intervalo entre amostras não aparecem.

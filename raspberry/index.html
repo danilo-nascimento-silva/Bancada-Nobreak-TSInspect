@@ -9,14 +9,14 @@
 :root {
   color-scheme: light;
   --fundo: #f3f3f1; --sup: #fcfcfb; --tx1: #0b0b0b; --tx2: #52514e;
-  --grade: #e4e3df; --eixo: #b5b3ac; --faixa: #0b0b0b0d;
+  --grade: #e4e3df; --eixo: #b5b3ac; --faixa: #0b0b0b0d; --pausa: #eda10040;
   --ent: #2a78d6; --sai: #eb6834; --bat: #1baf7a; --critico: #b3261e;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
     --fundo: #111110; --sup: #1a1a19; --tx1: #f0efec; --tx2: #c3c2b7;
-    --grade: #2e2e2b; --eixo: #5c5b56; --faixa: #ffffff12;
+    --grade: #2e2e2b; --eixo: #5c5b56; --faixa: #ffffff12; --pausa: #c9850055;
     --ent: #3987e5; --sai: #d95926; --bat: #199e70; --critico: #ff8a80;
   }
 }
@@ -100,6 +100,8 @@ th:first-child, td:first-child { text-align: left; }
 "use strict";
 const CABECALHO = "tempo_ms,etapa,rede,carga,ent_V,ent_A,ent_W,ent_kWh,ent_Hz,ent_FP,sai_V,sai_A,sai_W,sai_kWh,sai_Hz,sai_FP,bat_V,bat_A,bat_W,bat_overflow";
 const CABECALHO_OK = CABECALHO + ",ent_ok,sai_ok,bat_ok";  // firmware com validade por sensor
+const CABECALHO_EV = CABECALHO_OK + ",evento";   // firmware com pausa e emergencia
+const EVENTOS = ["", "Pausa: porta aberta", "Retomada", "Parada de emergência"];
 const COLUNAS = CABECALHO.split(",");
 const z = v => v === null ? 0 : v;   // sem leitura e desenhado em zero
 const ETAPAS = ["", "Estabilização inicial", "Rede sem carga", "Rede com carga", "Bateria com carga", "Rede restaurada com carga", "Rede sem carga final"];
@@ -138,12 +140,13 @@ function msg(t, erro) { $("msg").textContent = t; $("msg").className = erro ? "e
 // Aceita o CSV puro ou o texto inteiro do Monitor Serial (com ou sem carimbo de hora)
 function extrairCSV(texto) {
   const ls = texto.split(/\r?\n/).map(l => l.replace(/^﻿?\s*(?:\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\s*->\s*)?/, "").trim());
-  const i = Math.max(ls.lastIndexOf(CABECALHO), ls.lastIndexOf(CABECALHO_OK));
+  const i = Math.max(ls.lastIndexOf(CABECALHO), ls.lastIndexOf(CABECALHO_OK), ls.lastIndexOf(CABECALHO_EV));
   if (i < 0) {
     // Copia parcial, sem cabecalho: aceita as linhas com as 20 colunas numericas
-    const dados = ls.filter(l => /^\d+,[1-6],[01],[01](,(-?\d+(\.\d+)?)?){16}(,[01],[01],[01])?$/.test(l));
+    const dados = ls.filter(l => /^\d+,[1-6],[01],[01](,(-?\d+(\.\d+)?)?){16}(,[01],[01],[01](,[0-3])?)?$/.test(l));
     if (!dados.length) throw new Error("Nenhuma amostra encontrada. Copie o texto entre INICIO CSV e FIM CSV.");
-    return [dados[0].split(",").length === COLUNAS.length ? CABECALHO : CABECALHO_OK, ...dados].join("\n") + "\n";
+    const cab = [CABECALHO, CABECALHO_OK, CABECALHO_EV].find(c => c.split(",").length === dados[0].split(",").length);
+    return [cab, ...dados].join("\n") + "\n";
   }
   const saida = [ls[i]];
   for (let n = i + 1; n < ls.length; n++) {
@@ -167,6 +170,7 @@ function analisar(csv) {
     // Zeros gravados sem leitura valida nao entram em medias, minimos e maximos
     for (const s of ["ent", "sai", "bat"])
       if (o[s + "_ok"] === 0) COLUNAS.forEach(k => { if (k.startsWith(s + "_")) o[k] = null; });
+    o.evento = o.evento || 0;
     o.t = o.tempo_ms / 1000;
     return o;
   });
@@ -215,22 +219,25 @@ function mostrar() {
 
 function avisos() {
   const a = [];
+  const med = linhas.filter(r => !r.evento);
+  linhas.filter(r => r.evento).forEach(r => a.push(EVENTOS[r.evento] + " em " + fmt(r.t, 1) + " s, etapa " + r.etapa + "."));
+  if (linhas.some(r => r.evento === 1)) a.push("Etapa recomeçada após a pausa: a média por etapa usa só a última tentativa.");
   if (todas[0].etapa > 1 || todas[0].t > 5)
     a.push("CSV incompleto: começa em " + fmt(todas[0].t, 1) + " s, na etapa " + todas[0].etapa + ". O resumo considera só as amostras presentes.");
-  const semCorrente = linhas.filter(r => r.carga === 1 && r.sai_A === 0).length;
+  const semCorrente = med.filter(r => r.carga === 1 && r.sai_A === 0).length;
   if (semCorrente) a.push("Carga ON com corrente de saída zero em " + semCorrente + " amostra(s). Verifique se a carga está conectada e consumindo.");
   for (const [nome, col] of [["PZEM de entrada", "ent_V"], ["PZEM de saída", "sai_V"], ["INA226 da bateria", "bat_V"]]) {
-    const n = linhas.filter(r => r[col] === null).length;
-    if (n) a.push(nome + ": " + n + " de " + linhas.length + " amostras sem leitura (falha ou, no PZEM, falta de tensão). Aparecem como zero no gráfico, mas não entram nas médias.");
+    const n = med.filter(r => r[col] === null).length;
+    if (n) a.push(nome + ": " + n + " de " + med.length + " amostras sem leitura (falha ou, no PZEM, falta de tensão). Aparecem como zero no gráfico, mas não entram nas médias.");
   }
-  const o = linhas.filter(r => r.bat_overflow === 1).length;
+  const o = med.filter(r => r.bat_overflow === 1).length;
   if (o) a.push("Corrente da bateria: " + o + " amostra(s) com overflow. O valor real pode ser maior que o mostrado.");
   $("avisos").replaceChildren(...a.map(t => el("li", {}, t)));
   $("caixaAvisos").hidden = !a.length;
 }
 
 function blocos() {
-  const val = c => linhas.map(r => r[c]).filter(v => v !== null);
+  const val = c => linhas.filter(r => !r.evento).map(r => r[c]).filter(v => v !== null);
   const ext = (c, fn, d, u) => { const v = val(c); return v.length ? fmt(fn(...v), d) + " " + u : "sem leitura"; };
   const descarga = val("bat_A").filter(v => v > 0);
   const itens = [
@@ -328,6 +335,17 @@ function desenhar(d) {
     if (w > rot.length * 6) sv(svg, "text", { x: x + w / 2, y: 12, "text-anchor": "middle" }, rot);
     else if (w > 16) sv(svg, "text", { x: x + w / 2, y: 12, "text-anchor": "middle" }, "E" + f.etapa);
   });
+  linhas.forEach((r, i) => {
+    if (!r.evento) return;
+    const x = X(r.t);
+    if (r.evento === 1) {
+      const f = linhas.slice(i + 1).find(q => q.evento === 2 || q.evento === 3);
+      if (f) sv(svg, "rect", { x, y: m.t, width: Math.max(1, X(f.t) - x), height: A - m.t - m.b, fill: "var(--pausa)" });
+    }
+    const cor = r.evento === 3 ? "var(--critico)" : "var(--tx2)";
+    sv(svg, "line", { x1: x, x2: x, y1: m.t, y2: A - m.b, stroke: cor, "stroke-width": 2, "stroke-dasharray": r.evento === 3 ? "none" : "6 3" });
+    sv(svg, "text", { x: x > L - 90 ? x - 4 : x + 4, y: A - m.b - 5, "text-anchor": x > L - 90 ? "end" : "start" }, ["", "Pausa", "Retomada", "EMERGÊNCIA"][r.evento]);
+  });
   y.marcas.forEach(v => {
     const zero = Math.abs(v) < 1e-9;
     sv(svg, "line", { x1: m.e, x2: L - m.d, y1: Y(v), y2: Y(v), stroke: zero ? "var(--eixo)" : "var(--grade)" });
@@ -338,10 +356,12 @@ function desenhar(d) {
     sv(svg, "text", { x: Math.min(X(t), L - m.d - 12), y: A - 8, "text-anchor": "middle" }, fmt(t, px < 1 ? 1 : 0) + " s");
 
   p.series.forEach(s => {
-    let caminho = "";
+    let caminho = "", novo = true;
     linhas.forEach((r, i) => {
       const v = z(r[s.col]);
-      caminho += (i ? "L" : "M") + X(r.t).toFixed(1) + " " + Y(v).toFixed(1);
+      if (r.evento === 2) { novo = true; return; }   // pausa: sem linha entre o corte e a retomada
+      caminho += (novo ? "M" : "L") + X(r.t).toFixed(1) + " " + Y(v).toFixed(1);
+      novo = false;
       if (linhas.length === 1) sv(svg, "circle", { cx: X(r.t), cy: Y(v), r: 3, fill: s.cor });
       if (s.col === "bat_A" && r.bat_overflow === 1)
         sv(svg, "text", { x: X(r.t), y: Y(v) + 14, "text-anchor": "middle" }, "▲");
@@ -384,7 +404,7 @@ function cursor(i, ativo) {
       sv(d.cursor, "circle", { cx: x, cy: d.Y(z(r[s.col])), r: 4, fill: s.cor, stroke: "var(--sup)", "stroke-width": 2 });
     });
     if (d !== ativo) return;
-    d.dica.replaceChildren(el("small", {}, fmt(r.t, 1) + " s | E" + r.etapa + " | rede " + (r.rede ? "ON" : "OFF") + " | carga " + (r.carga ? "ON" : "OFF")));
+    d.dica.replaceChildren(el("small", {}, fmt(r.t, 1) + " s | E" + r.etapa + " | rede " + (r.rede ? "ON" : "OFF") + " | carga " + (r.carga ? "ON" : "OFF") + (r.evento ? " | " + EVENTOS[r.evento] : "")));
     d.p.series.forEach(s => {
       const li = el("div"), k = el("i", { class: "chave" });
       k.style.borderColor = s.cor;
@@ -416,14 +436,16 @@ function tabelas() {
   const cols = [["ent_V", 1], ["ent_A", 3], ["ent_W", 1], ["sai_V", 1], ["sai_A", 3], ["sai_W", 1], ["bat_V", 3], ["bat_A", 3], ["bat_W", 2]];
   const et = [...new Set(linhas.map(r => r.etapa))];
   $("medias").replaceChildren(tabela(["Etapa", "Rede", "Carga", "Amostras", ...cols.map(c => c[0].replace("_", " "))], et.map(e => {
-    const g = linhas.filter(r => r.etapa === e);
+    const ult = linhas.map(r => r.etapa === e && r.evento === 1).lastIndexOf(true);
+    const g = linhas.filter((r, i) => i > ult && r.etapa === e && !r.evento);
+    if (!g.length) return [e + " - " + (ETAPAS[e] || "Etapa"), "-", "-", "0", ...cols.map(() => "-")];
     return [e + " - " + (ETAPAS[e] || "Etapa"), g[0].rede ? "ON" : "OFF", g[0].carga ? "ON" : "OFF", String(g.length),
       ...cols.map(([c, d]) => {
         const v = g.map(r => r[c]).filter(x => x !== null);
         return v.length ? fmt(v.reduce((a, b) => a + b, 0) / v.length, d) : "-";
       })];
   })));
-  $("amostras").replaceChildren(tabela(COLUNAS, linhas.map(r => COLUNAS.map(c => r[c] === null ? "0 (sem leitura)" : String(r[c]).replace(".", ",")))));
+  $("amostras").replaceChildren(tabela([...COLUNAS, "evento"], linhas.map(r => [...COLUNAS.map(c => r[c] === null ? "0 (sem leitura)" : String(r[c]).replace(".", ",")), EVENTOS[r.evento] || "-"])));
 }
 
 $("lista").onchange = async () => {

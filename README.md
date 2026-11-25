@@ -1,13 +1,13 @@
 # Bancada de Teste de Nobreak
 
-Firmware para ESP32 que testa o hardware de uma bancada de ensaio de nobreak. Ele aciona a rede, a carga e o botão do nobreak, e mede entrada, saída e bateria. Toda a operação é feita pelo Monitor Serial.
+Firmware para ESP32 que testa o hardware de uma bancada de ensaio de nobreak. Ele aciona a rede, a carga, a bateria e o botão do nobreak, monitora a emergência e a porta, e mede entrada, saída e bateria. Toda a operação é feita pelo Monitor Serial.
 
-> **Status:** testado em bancada. Os valores medidos não são aprovados nem reprovados automaticamente.
+> **Status:** ensaio e fita de LED testados em bancada. Emergência, porta e relé da bateria foram compilados, mas **ainda não testados no hardware**. Os valores medidos não são aprovados nem reprovados automaticamente.
 
 ## ⚠️ Segurança
 
 - A bancada trabalha com tensão da rede. Use o botão de emergência e os fusíveis, e nunca dependa só do software.
-- **Desligar os relés não garante a saída desenergizada:** o nobreak pode continuar alimentando a carga pela bateria.
+- **Abrir os relés não garante a placa ou a saída desenergizada:** com o relé da bateria fechado, o nobreak pode continuar ligado; um relé pode colar; e os capacitores podem continuar carregados.
 - "Saída não detectada" não prova que o nobreak está desligado. Um PZEM com defeito ou desconectado dá o mesmo resultado, então confirme com um multímetro.
 - O GND da placa do nobreak pode não ser isolado da rede. Verifique antes de ligá-lo ao ESP32, porque a tensão pode chegar ao computador pelo USB.
 
@@ -24,15 +24,18 @@ Firmware para ESP32 que testa o hardware de uma bancada de ensaio de nobreak. El
 | Relé IN1: rede | GPIO 25 |
 | Relé IN2: carga | GPIO 26 |
 | Relé IN3: botão do nobreak | GPIO 32 |
-| Relé IN4: reserva (sempre OFF) | GPIO 33 |
+| Relé IN4: tensão da bateria (DC) | GPIO 33 |
+| Botão de emergência (contato auxiliar NA; HIGH = acionado) | GPIO 23 |
+| Sensor da porta (HIGH = fechada) | GPIO 13 |
 | ESP32 RX / TX dos PZEM | GPIO 19 / 18 |
 | PZEM de entrada / saída | `0x06` / `0x07` |
 | INA226 SDA / SCL | GPIO 21 / 22 |
 | INA226 | `0x44` |
+| Dados da fita de LED (12 V, por buffer de 5 V) | GPIO 27 |
 
 Para desenhar o circuito, veja [PINAGEM.md](PINAGEM.md).
 
-O PZEM de entrada fica antes do relé de rede. Por isso, com a rede cortada, a tensão continua aparecendo e só a corrente cai.
+O PZEM de entrada fica depois do relé de rede. Por isso, com a rede cortada, ele fica sem tensão e o CSV registra zero com `ent_ok` em `0`. Depois que o relé fecha, ele leva cerca de 3 s para voltar a responder.
 
 ## Instalação
 
@@ -40,6 +43,7 @@ O PZEM de entrada fica antes do relé de rede. Por isso, com a rede cortada, a t
 2. Em **File > Preferences > Sketchbook location**, selecione a pasta deste projeto. As bibliotecas já estão em `libraries/`:
    - PZEM004Tv30 1.2.1
    - INA226_WE 1.3.0
+   - Adafruit NeoPixel 1.15.5
 3. Abra `Teste_Hardware/Teste_Hardware.ino`.
 4. Em **Tools > Board > esp32**, escolha **DOIT ESP32 DEVKIT V1** (ou **ESP32 Dev Module**).
 5. Escolha a porta em **Tools > Port** e grave.
@@ -69,19 +73,21 @@ Serve para testar cada item separadamente. Digite `4` no menu para entrar.
 |---|---|
 | `r` | Liga ou desliga a **rede** |
 | `c` | Liga ou desliga a **carga** |
+| `d` | Liga ou desliga a **bateria** |
 | `b` | Pressiona o **botão do nobreak** por 3 s |
+| `f` | Testa a fita: vermelho, verde, azul e branco |
 | `l` | Lê os sensores uma vez |
 | `t` | Liga ou desliga a leitura contínua (a cada 1 s) |
-| `s` | Abre os relés e solta o botão, sem sair do modo manual |
-| `m` | Abre os relés e volta ao menu |
+| `s` | Abre todos os relés, inclusive o da bateria, sem sair do modo manual |
+| `m` | Abre todos os relés e volta ao menu |
 
-Os comandos `r`, `c` e `t` alternam: o primeiro envio liga e o segundo desliga. O comando `b` não verifica se o nobreak já está ligado.
+Os comandos `r`, `c`, `d` e `t` alternam: o primeiro envio liga e o segundo desliga. O comando `b` não verifica se o nobreak já está ligado.
 
 **Exemplo: ligar, testar na bateria e desligar o nobreak**
 
 1. `4`: entra no modo manual.
 2. `t`: ativa a leitura contínua.
-3. `r`: liga a rede.
+3. `d` e `r`: ligam a bateria e a rede.
 4. `b`: liga o nobreak. Aguarde a tensão aparecer em `SAI`.
 5. `c`: liga a carga. A corrente de `SAI` deve subir.
 6. `r`: corta a rede. O nobreak passa para a bateria, e `BAT` deve indicar `descarga`.
@@ -89,15 +95,15 @@ Os comandos `r`, `c` e `t` alternam: o primeiro envio liga e o segundo desliga. 
 8. `c`: desliga a carga.
 9. `r`: corta a rede.
 10. `b`: desliga o nobreak. Confirme com um multímetro.
-11. `m`: volta ao menu.
+11. `m`: corta a bateria e volta ao menu.
 
-> **Atenção:** `s` e `m` abrem os relés, mas **não desligam o nobreak**. Use `b` antes de sair.
+> **Atenção:** `s` e `m` cortam rede, carga e bateria. Prefira desligar o nobreak com `b` antes. Capacitores da placa podem continuar carregados.
 
 ### Ensaio automático
 
 1. Escolha `1`, `2` ou `3`. Na opção `3`, envie seis tempos inteiros em segundos, por exemplo `5 10 40 40 20 10` (mínimo de 1 s por etapa, 900 s no total).
 2. Confira os tempos e envie `i` para iniciar. Qualquer outra tecla cancela, e `s` também volta ao menu.
-3. O ESP32 liga a rede e, se a saída estiver sem tensão, pressiona o botão do nobreak por 3 s. As etapas começam quando a saída aparece ou, com um aviso, após 10 s.
+3. Com a porta fechada, o ESP32 liga a bateria e a rede, espera 5 s e, se a saída estiver sem tensão, pressiona o botão do nobreak por 3 s. As etapas começam quando a saída aparece ou, com um aviso, após 10 s.
 4. São executadas as seis etapas:
 
 | Etapa | Descrição | Rede | Carga | Padrão | Rápido |
@@ -109,11 +115,38 @@ Os comandos `r`, `c` e `t` alternam: o primeiro envio liga e o segundo desliga. 
 | 5 | Rede restaurada com carga | ON | ON | 20 s | 1 s |
 | 6 | Rede sem carga final | ON | OFF | 10 s | 1 s |
 
-5. No fim, os relés abrem, o nobreak é desligado se a saída ainda tiver tensão, e o relatório mostra média, mínimo e máximo por etapa.
+5. No fim, a rede e a carga abrem, o nobreak é desligado se a saída ainda tiver tensão, a bateria é cortada e o relatório mostra média, mínimo e máximo por etapa.
 
-Enviar `s` durante o ensaio abre os relés na hora e inicia o desligamento do nobreak. Um segundo `s` cancela esse desligamento.
+Enviar `s` durante o ensaio abre rede e carga na hora e inicia o desligamento do nobreak. Um segundo `s` cancela o pulso e corta a bateria.
 
 Se um sensor parar de responder, o programa avisa e o ensaio continua.
+
+### Emergência e porta
+
+| Evento | O que acontece | Para voltar |
+|---|---|---|
+| Emergência | Abre todos os relés e encerra o ensaio | Solte o botão e envie `r` |
+| Porta aberta no ensaio | Abre todos os relés e pausa, sem limite de tempo | Feche a porta e envie `c`: o nobreak é religado e a **etapa recomeça**. `s` encerra |
+| Porta aberta fora do ensaio | Bloqueia o início e, no manual, os relés | Feche a porta |
+
+No CSV, a coluna `evento` vale `0` normal, `1` pausa, `2` retomada e `3` emergência. Na linha do evento, as medições são as últimas antes do corte e não entram nas médias. Depois de uma pausa, a média da etapa usa só a última tentativa.
+
+**Estas entradas não substituem a proteção física.** Um relé pode colar, e a rede continua presente antes dos relés. Um fio solto no botão de emergência (contato NA) não é detectado.
+
+### Fita de LED
+
+| Cor | Significado |
+|---|---|
+| Branco | Fora de ensaio |
+| Azul | Ensaio em andamento, incluindo ligar e desligar o nobreak |
+| Verde piscando | Ensaio concluído sem erro |
+| Vermelho piscando | Erro no ensaio |
+| Vermelho piscando rápido | Parada de emergência |
+| Amarelo piscando | Pausa por porta aberta |
+
+São erros: INA226 sem resposta ou overflow da bateria por 2 s, saída ainda presente após desligar e PZEM sem resposta por 2 s quando deveria ter tensão. O PZEM de entrada só conta com o relé de rede fechado, e o de saída, com o relé de carga fechado durante as etapas; os dois têm 5 s de tolerância após o relé fechar. Por isso, o ensaio rápido não chega a verificar o PZEM de saída. O vermelho permanece até o fim do ensaio, e o sinal final fica aceso até o próximo comando. Parar com `s`, sem erro, volta ao branco.
+
+Verde significa apenas que o ensaio terminou, não que a placa foi aprovada. A fita **não é sinalização de segurança**.
 
 ### Como ler as medições
 
@@ -146,7 +179,7 @@ No Raspberry Pi, use `python3`. Abra `http://localhost:8080`. Mais detalhes em [
 
 | Caminho | Conteúdo |
 |---|---|
-| `Teste_Hardware/` | Firmware da bancada |
+| `Teste_Hardware/` | Firmware da bancada, incluindo emergência, porta e fita de LED |
 | `libraries/` | Bibliotecas usadas |
 | `raspberry/` | Página de gráficos dos resultados |
 | `PINAGEM.md` | Relação de IOs para o desenho do circuito |

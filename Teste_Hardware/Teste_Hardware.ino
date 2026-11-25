@@ -2,7 +2,7 @@
  * Teste de hardware - bancada de nobreak (ESP32 DevKit V1)
  * Sem Raspberry. Operacao pelo Monitor Serial USB, 115200 baud.
  *
- * Bibliotecas: PZEM004Tv30 e INA226_WE
+ * Bibliotecas: PZEM004Tv30, INA226_WE e Adafruit_NeoPixel
  * Comandos: ver menu. 's' para o ensaio e desliga todos os reles.
  *
  * ATENCAO: desligar os reles NAO garante a saida desenergizada: o nobreak
@@ -11,23 +11,41 @@
 #include <Wire.h>
 #include <INA226_WE.h>
 #include <PZEM004Tv30.h>
+#include <Adafruit_NeoPixel.h>
 #include <math.h>
 
 // ---------- Pinos e enderecos ----------
 #define RELE_REDE    25      // IN1
 #define RELE_CARGA   26      // IN2
 #define RELE_BOTAO   32      // IN3: contato NA no lugar do botao do nobreak
-#define RELE_RES4    33      // IN4 (reserva, sempre OFF)
+#define RELE_BATERIA 33      // IN4: tensao DC da bateria do nobreak
 #define RELE_ON      LOW     // modulo aciona em LOW
 #define RELE_OFF     HIGH
 
+// Entradas de seguranca (pull-down externo de 10k). NAO substituem a protecao fisica.
+#define EMERG_PINO     23
+#define EMERG_ACIONADA HIGH    // contato NA: HIGH = emergencia (fio solto NAO e detectado)
+#define PORTA_PINO     13
+#define PORTA_ABERTA   LOW     // HIGH = porta fechada; LOW = aberta ou fio solto
+#define FILTRO_MS      20      // o sinal precisa ficar estavel por este tempo
+
 // Botao liga/desliga do nobreak (rele IN3)
 #define PULSO_BOTAO_MS     3000   // tempo pressionado para ligar/desligar
-#define ATRASO_BOTAO_MS    1000   // espera apos ligar a rede
+#define ATRASO_BOTAO_MS    5000   // espera apos ligar a rede (o PZEM leva ~3 s para responder)
 #define ESPERA_LIGAR_MS    10000  // limite para a saida aparecer apos o pulso
 #define ESPERA_CORTE_MS    2000   // espera apos abrir os reles, antes de desligar
 #define ESPERA_DESLIGAR_MS 5000   // limite para a saida sumir apos o pulso
 #define SAIDA_LIGADA_V     50.0   // acima disso considera o nobreak ja ligado
+
+// Fita de LED 12 V (FW2811, compativel com WS2811). NAO e sinal de seguranca.
+#define FITA_PINO        27
+#define FITA_PIXELS      57       // sobra nao causa problema se houver 1 CI a cada 3 LEDs
+#define FITA_ORDEM       NEO_BRG  // se as cores sairem trocadas: NEO_RGB, NEO_GRB, ...
+#define FITA_BRILHO      255      // 0 a 255
+#define FITA_PISCA_MS    500
+#define FITA_EMERG_MS    150
+#define FALHA_MIN_MS     2000     // falha de sensor precisa durar isso para virar erro
+#define RETORNO_PZEM_MS  5000     // tempo para o PZEM voltar depois que o rele fecha (medido: ~3 s)
 
 #define PZEM_RX      19
 #define PZEM_TX      18
@@ -71,6 +89,7 @@ struct LeituraBat {
 struct Amostra {
   uint32_t ms;
   uint8_t etapa;      // 1..6
+  uint8_t evento;     // ver EV_*
   bool rede, carga;
   LeituraAC ent, sai;
   LeituraBat bat;
@@ -79,12 +98,21 @@ struct Estat {
   int n;
   float soma, mn, mx;
 };
-enum Estado { MENU, TEMPOS, CONFIRMA, LIGANDO, RODANDO, DESLIGANDO, MANUAL };
+enum FimFita { FIM_NENHUM, FIM_OK, FIM_ERRO };
+enum Estado { MENU, TEMPOS, CONFIRMA, LIGANDO, RODANDO, DESLIGANDO, MANUAL, PAUSADO, EMERGENCIA };
+enum Evento { EV_NORMAL, EV_PAUSA, EV_RETOMADA, EV_EMERGENCIA };
 
 // ---------- Variaveis ----------
 PZEM004Tv30 pzemEnt, pzemSai;
 INA226_WE ina226 = INA226_WE(INA_END);
 bool inaConfigurado = false;
+Adafruit_NeoPixel fita(FITA_PIXELS, FITA_PINO, FITA_ORDEM + NEO_KHZ800);
+FimFita fimFita = FIM_NENHUM;
+bool erroEnsaio = false;       // futuro: ligar tambem quando a placa for reprovada
+bool falhando = false;
+uint32_t inicioFalha = 0;
+int testeFita = 0;             // modo manual: 0 = branco normal, 1 a 3 = R, G, B
+uint32_t corFita = 0xFFFFFFFF, ultimaFita = 0;
 LeituraAC ent, sai;
 LeituraBat bat;
 
@@ -97,7 +125,12 @@ uint32_t tempos[NUM_ETAPAS];
 uint32_t intervaloLog = 1000;
 int etapa = 0;
 uint32_t inicioTeste = 0, inicioEtapa = 0, ultimoLog = 0;
-bool releRede = false, releCarga = false;
+bool releRede = false, releCarga = false, releBateria = false;
+bool etapasIniciadas = false;
+bool houveEmergencia = false;
+int nPausas = 0;
+bool portaAbertaAntes = false;
+uint32_t inicioRede = 0, inicioCarga = 0;   // quando cada rele fechou
 bool botaoPressionado = false;
 uint32_t inicioBotao = 0, fimBotao = 0;
 uint32_t inicioFase = 0;       // fases LIGANDO e DESLIGANDO
@@ -122,14 +155,34 @@ void iniciarRele(int pino) {
 }
 
 void setRede(bool on) {
+  if (on && !releRede) inicioRede = millis();
   releRede = on;
   digitalWrite(RELE_REDE, on ? RELE_ON : RELE_OFF);
 }
 
 void setCarga(bool on) {
+  if (on && !releCarga) inicioCarga = millis();
   releCarga = on;
   digitalWrite(RELE_CARGA, on ? RELE_ON : RELE_OFF);
 }
+
+void setBateria(bool on) {
+  releBateria = on;
+  digitalWrite(RELE_BATERIA, on ? RELE_ON : RELE_OFF);
+}
+
+// Confirma o nivel por FILTRO_MS, para ignorar ruido dos reles
+bool nivelEstavel(int pino, int nivel) {
+  for (int i = 0; i <= FILTRO_MS; i++) {
+    if (digitalRead(pino) != nivel) return false;
+    delay(1);
+  }
+  return true;
+}
+
+bool emergenciaAcionada() { return nivelEstavel(EMERG_PINO, EMERG_ACIONADA); }
+// So considera fechada com sinal estavel; na duvida, aberta
+bool portaFechada() { return nivelEstavel(PORTA_PINO, !PORTA_ABERTA); }
 
 // ---------- Botao do nobreak ----------
 void soltarBotao() {
@@ -157,21 +210,67 @@ bool saidaLigada() {
   return sai.ok && sai.v > SAIDA_LIGADA_V;
 }
 
+// ---------- Fita de LED ----------
+void mostrarFita(uint32_t cor) {
+  // So reenvia se mudou, ou a cada 1 s caso a fita seja ligada depois
+  if (cor == corFita && millis() - ultimaFita < 1000) return;
+  corFita = cor;
+  ultimaFita = millis();
+  fita.fill(cor);
+  fita.show();
+}
+
+void verificarErros() {
+  // Com o rele aberto o PZEM fica sem tensao e nao responde: isso nao e erro.
+  // Ele so e cobrado com o rele fechado e depois do tempo de retorno.
+  bool cobrarEnt = releRede && millis() - inicioRede >= RETORNO_PZEM_MS;
+  bool cobrarSai = estado == RODANDO && releCarga && millis() - inicioCarga >= RETORNO_PZEM_MS;
+  bool f = (cobrarEnt && !ent.ok) || (cobrarSai && !sai.ok) || !bat.ok || bat.overflow;
+  if (f && !falhando) inicioFalha = millis();
+  falhando = f;
+  if (falhando && millis() - inicioFalha >= FALHA_MIN_MS) erroEnsaio = true;
+}
+
+void atualizarFita() {
+  const uint32_t APAGADO = 0;
+  const uint32_t BRANCO = fita.Color(255, 255, 255);
+  const uint32_t VERMELHO = fita.Color(255, 0, 0);
+  const uint32_t VERDE = fita.Color(0, 255, 0);
+  const uint32_t AZUL = fita.Color(0, 0, 255);
+  const uint32_t AMARELO = fita.Color(255, 160, 0);
+  bool aceso = (millis() / FITA_PISCA_MS) % 2 == 0;
+
+  if (estado == EMERGENCIA) mostrarFita((millis() / FITA_EMERG_MS) % 2 == 0 ? VERMELHO : APAGADO);
+  else if (estado == PAUSADO) mostrarFita(aceso ? AMARELO : APAGADO);
+  else if (estado == LIGANDO || estado == RODANDO || estado == DESLIGANDO) {
+    verificarErros();
+    if (erroEnsaio) mostrarFita(aceso ? VERMELHO : APAGADO);
+    else mostrarFita(AZUL);
+  }
+  else if (estado == MANUAL && testeFita == 1) mostrarFita(VERMELHO);
+  else if (estado == MANUAL && testeFita == 2) mostrarFita(VERDE);
+  else if (estado == MANUAL && testeFita == 3) mostrarFita(AZUL);
+  else if (fimFita == FIM_ERRO) mostrarFita(aceso ? VERMELHO : APAGADO);
+  else if (fimFita == FIM_OK) mostrarFita(aceso ? VERDE : APAGADO);
+  else mostrarFita(BRANCO);
+}
+
 void desligarTudo() {
   soltarBotao();
   setCarga(false);
   setRede(false);
-  digitalWrite(RELE_RES4, RELE_OFF);
+  setBateria(false);
 }
 
 // ---------- Sensores ----------
-void avisarMudanca(const char* nome, bool antes, bool agora) {
+void avisarMudanca(const char* nome, bool antes, bool agora, bool energizado) {
   if (antes == agora) return;
   if (agora) Serial.printf("[INFO] %s respondendo.\n", nome);
+  else if (!energizado) Serial.printf("[INFO] %s sem tensao (rele aberto): valor considerado 0.\n", nome);
   else Serial.printf("[AVISO] %s PAROU de responder (falha ou sem alimentacao). O teste continua.\n", nome);
 }
 
-void lerPzem(PZEM004Tv30 &p, LeituraAC &d, const char* nome) {
+void lerPzem(PZEM004Tv30 &p, LeituraAC &d, const char* nome, bool energizado) {
   bool antes = d.ok;
   // Se a primeira leitura falhar, desiste: evita acumular timeouts.
   // As demais usam o cache da biblioteca.
@@ -185,7 +284,7 @@ void lerPzem(PZEM004Tv30 &p, LeituraAC &d, const char* nome) {
     d.fp = p.pf();
     d.ok = !(isnan(d.a) || isnan(d.w) || isnan(d.kwh) || isnan(d.hz) || isnan(d.fp));
   }
-  avisarMudanca(nome, antes, d.ok);
+  avisarMudanca(nome, antes, d.ok, energizado);
 }
 
 bool iniciarINA() {
@@ -219,15 +318,15 @@ void lerINA() {
     bat.overflow = ina226.overflow;
     bat.ok = true;
   }
-  avisarMudanca("INA226 bateria", antes, bat.ok);
+  avisarMudanca("INA226 bateria", antes, bat.ok, true);
 }
 
 // Um sensor a cada 170 ms (~510 ms por volta completa)
 void atualizarSensores() {
   if (millis() - ultimoSensor < 170) return;
   ultimoSensor = millis();
-  if (vezSensor == 0) lerPzem(pzemEnt, ent, "PZEM entrada (0x06)");
-  else if (vezSensor == 1) lerPzem(pzemSai, sai, "PZEM saida (0x07)");
+  if (vezSensor == 0) lerPzem(pzemEnt, ent, "PZEM entrada (0x06)", releRede);
+  else if (vezSensor == 1) lerPzem(pzemSai, sai, "PZEM saida (0x07)", releCarga);
   else lerINA();
   vezSensor = (vezSensor + 1) % 3;
 }
@@ -245,7 +344,7 @@ void imprimirAC(const char* nome, const LeituraAC &d) {
 }
 
 void imprimirMedidas() {
-  Serial.printf("rede=%s carga=%s", releRede ? "ON" : "OFF", releCarga ? "ON" : "OFF");
+  Serial.printf("rede=%s carga=%s bateria=%s", releRede ? "ON" : "OFF", releCarga ? "ON" : "OFF", releBateria ? "ON" : "OFF");
   imprimirAC("ENT", ent);
   imprimirAC("SAI", sai);
   if (bat.ok) Serial.printf(" | BAT %.3fV %.3fA %.1fW (%s)%s", bat.v, bat.a, bat.w,
@@ -269,7 +368,8 @@ void menu() {
 void menuManual() {
   Serial.println("\n--- MODO MANUAL ---");
   Serial.println("r - liga/desliga REDE     c - liga/desliga CARGA");
-  Serial.println("b - pulsa o botao do nobreak");
+  Serial.println("d - liga/desliga BATERIA (DC)");
+  Serial.println("b - pulsa o botao do nobreak  f - testa as cores da fita");
   Serial.println("l - ler sensores          t - leitura continua (1 s)");
   Serial.println("s - desliga os reles      m - desliga e volta ao menu");
 }
@@ -292,15 +392,20 @@ void imprimirEstat(const char* nome, const Estat &e, int total) {
 void relatorio(bool completo) {
   Serial.println("\n================ RELATORIO DO ENSAIO ================");
   Serial.printf("Situacao: %s | Duracao: %.1f s | Amostras: %d\n",
-                completo ? "concluido" : "INTERROMPIDO",
+                houveEmergencia ? "PARADA DE EMERGENCIA" : completo ? "concluido" : "INTERROMPIDO",
                 duracaoTeste / 1000.0, nAmostras);
+  if (nPausas) Serial.printf("Pausas por porta aberta: %d (duracao inclui as pausas)\n", nPausas);
   Serial.println("Bateria: corrente positiva = descarga, negativa = carga");
   for (int e = 1; e <= NUM_ETAPAS; e++) {
     Estat s[8] = {};
     int total = 0;
-    for (int i = 0; i < nAmostras; i++) {
+    // Se a etapa foi recomecada, conta so a partir da ultima pausa
+    int inicio = 0;
+    for (int i = 0; i < nAmostras; i++)
+      if (amostras[i].etapa == e && amostras[i].evento == EV_PAUSA) inicio = i + 1;
+    for (int i = inicio; i < nAmostras; i++) {
       Amostra &m = amostras[i];
-      if (m.etapa != e) continue;
+      if (m.etapa != e || m.evento != EV_NORMAL) continue;
       total++;
       if (m.ent.ok) { acumular(s[0], m.ent.v); acumular(s[1], m.ent.a); acumular(s[2], m.ent.w); }
       if (m.sai.ok) { acumular(s[3], m.sai.v); acumular(s[4], m.sai.a); acumular(s[5], m.sai.w); }
@@ -332,7 +437,7 @@ void imprimirCSV() {
   if (nAmostras == 0) { Serial.println("Nenhum ensaio na memoria."); return; }
   Serial.println("----- INICIO CSV -----");
   Serial.println("tempo_ms,etapa,rede,carga,ent_V,ent_A,ent_W,ent_kWh,ent_Hz,ent_FP,"
-                 "sai_V,sai_A,sai_W,sai_kWh,sai_Hz,sai_FP,bat_V,bat_A,bat_W,bat_overflow,ent_ok,sai_ok,bat_ok");
+                 "sai_V,sai_A,sai_W,sai_kWh,sai_Hz,sai_FP,bat_V,bat_A,bat_W,bat_overflow,ent_ok,sai_ok,bat_ok,evento");
   for (int i = 0; i < nAmostras; i++) {
     Amostra &m = amostras[i];
     Serial.printf("%lu,%d,%d,%d", (unsigned long)m.ms, m.etapa, m.rede, m.carga);
@@ -341,7 +446,8 @@ void imprimirCSV() {
     if (m.bat.ok) Serial.printf(",%.3f,%.3f,%.2f,%d", m.bat.v, m.bat.a, m.bat.w, m.bat.overflow);
     else Serial.print(",0.000,0.000,0.00,0");
     // 1 = leitura valida; 0 = sem leitura (os zeros acima nao sao medicao)
-    Serial.printf(",%d,%d,%d\n", m.ent.ok, m.sai.ok, m.bat.ok);
+    // evento: 0 normal, 1 pausa (porta), 2 retomada, 3 emergencia
+    Serial.printf(",%d,%d,%d,%d\n", m.ent.ok, m.sai.ok, m.bat.ok, m.evento);
   }
   Serial.println("----- FIM CSV -----");
 }
@@ -354,22 +460,63 @@ void aplicarEtapa() {
                 tempos[etapa] / 1000.0, releRede ? "ON" : "OFF", releCarga ? "ON" : "OFF");
 }
 
+// Reserva espaco no fim do buffer para os eventos; a emergencia tem a ultima vaga
+void registrar(Evento ev) {
+  int limite = ev == EV_EMERGENCIA ? MAX_AMOSTRAS : ev == EV_NORMAL ? MAX_AMOSTRAS - 30 : MAX_AMOSTRAS - 1;
+  if (nAmostras >= limite) {
+    static uint32_t ultimoAviso = 0;
+    if (millis() - ultimoAviso > 10000) {
+      ultimoAviso = millis();
+      Serial.println("[AVISO] Memoria do CSV cheia: amostras nao estao sendo gravadas.");
+    }
+    return;
+  }
+  Amostra &m = amostras[nAmostras++];
+  m.ms = etapasIniciadas ? millis() - inicioTeste : 0;
+  m.etapa = etapa + 1;
+  m.evento = ev;
+  m.rede = releRede;
+  m.carga = releCarga;
+  m.ent = ent;
+  m.sai = sai;
+  m.bat = bat;
+}
+
+void ligarNobreak() {
+  pulsou = false;
+  falhando = false;
+  inicioFase = millis();
+  estado = LIGANDO;
+  setBateria(true);
+  setRede(true);
+  Serial.println("Bateria e rede ON. Ligando o nobreak... Digite 's' para parar.");
+}
+
 void iniciarEnsaio() {
+  if (!portaFechada()) {
+    Serial.println("[BLOQUEADO] Feche a porta para iniciar.");
+    menu();
+    return;
+  }
   // Liga a rede e o nobreak antes de comecar a contar as etapas
   nAmostras = 0;
   etapa = 0;
   duracaoTeste = 0;
-  pulsou = false;
-  inicioFase = millis();
-  estado = LIGANDO;
-  setRede(true);
-  Serial.println("Rede ON. Ligando o nobreak... Digite 's' para parar.");
+  erroEnsaio = false;
+  falhando = false;
+  fimFita = FIM_NENHUM;
+  etapasIniciadas = false;
+  houveEmergencia = false;
+  nPausas = 0;
+  ligarNobreak();
 }
 
 void comecarEtapas() {
-  inicioTeste = inicioEtapa = ultimoLog = millis();
+  inicioEtapa = ultimoLog = millis();
+  if (!etapasIniciadas) inicioTeste = inicioEtapa;   // na retomada o tempo continua correndo
+  etapasIniciadas = true;
   estado = RODANDO;
-  Serial.println("Ensaio iniciado. Digite 's' para parar.");
+  Serial.println("Ensaio em andamento. Digite 's' para parar.");
   aplicarEtapa();
 }
 
@@ -394,17 +541,23 @@ void atualizarLigando() {
   }
 }
 
-void finalizar() {
-  soltarBotao();
+void finalizar(bool cancelado) {
+  desligarTudo();   // corta tambem a bateria
+  if (erroEnsaio) fimFita = FIM_ERRO;
+  else if (ensaioCompleto && !cancelado) fimFita = FIM_OK;
+  else fimFita = FIM_NENHUM;
   relatorio(ensaioCompleto);
   menu();
 }
 
 void encerrarEnsaio(bool completo) {
-  duracaoTeste = (estado == RODANDO) ? millis() - inicioTeste : 0;
+  duracaoTeste = etapasIniciadas ? millis() - inicioTeste : 0;
   ensaioCompleto = completo;
-  desligarTudo();
-  Serial.println(completo ? "\nEnsaio concluido. Reles OFF." : "\nENSAIO INTERROMPIDO. Reles OFF.");
+  // Mantem a bateria para o nobreak poder ser desligado pelo botao
+  soltarBotao();
+  setCarga(false);
+  setRede(false);
+  Serial.println(completo ? "\nEnsaio concluido. Rede e carga OFF." : "\nENSAIO INTERROMPIDO. Rede e carga OFF.");
   Serial.println("Desligando o nobreak... ('s' cancela o desligamento)");
   pulsou = false;
   inicioFase = millis();
@@ -418,17 +571,18 @@ void atualizarDesligando() {
     // Sem saida detectada nao pulsa: o pulso poderia LIGAR o nobreak
     if (!saidaLigada()) {
       Serial.println("[AVISO] Saida nao detectada (desligada ou PZEM sem resposta): botao nao acionado.");
-      finalizar();
+      finalizar(false);
     } else {
       pulsou = true;
       pulsarBotao();
     }
   } else if (!saidaLigada()) {
     Serial.println("[INFO] Tensao de saida nao detectada apos o pulso. Confirme com multimetro.");
-    finalizar();
+    finalizar(false);
   } else if (millis() - fimBotao >= ESPERA_DESLIGAR_MS) {
-    Serial.println("[ATENCAO] A saida do nobreak CONTINUA ENERGIZADA.");
-    finalizar();
+    Serial.println("[ATENCAO] A saida do nobreak continuou energizada apos o pulso. Cortando a bateria; confirme com multimetro.");
+    erroEnsaio = true;
+    finalizar(false);
   }
 }
 
@@ -445,19 +599,84 @@ void atualizarEnsaio() {
 
   if (agora - ultimoLog >= intervaloLog) {
     ultimoLog += intervaloLog;
-    if (nAmostras < MAX_AMOSTRAS) {
-      Amostra &m = amostras[nAmostras++];
-      m.ms = agora - inicioTeste;
-      m.etapa = etapa + 1;
-      m.rede = releRede;
-      m.carga = releCarga;
-      m.ent = ent;
-      m.sai = sai;
-      m.bat = bat;
-    }
+    registrar(EV_NORMAL);
     Serial.printf("[%6.1fs E%d] ", (agora - inicioTeste) / 1000.0, etapa + 1);
     imprimirMedidas();
   }
+}
+
+// ---------- Emergencia e porta ----------
+bool ensaioAtivo() {
+  return estado == LIGANDO || estado == RODANDO || estado == DESLIGANDO || estado == PAUSADO;
+}
+
+void entrarEmergencia() {
+  desligarTudo();
+  bool ativo = ensaioAtivo();
+  if (ativo) {
+    houveEmergencia = true;
+    ensaioCompleto = false;
+    duracaoTeste = etapasIniciadas ? millis() - inicioTeste : 0;
+    registrar(EV_EMERGENCIA);
+  }
+  estado = EMERGENCIA;
+  fimFita = FIM_NENHUM;
+  atualizarFita();
+  Serial.println("\n!!! PARADA DE EMERGENCIA: todos os reles abertos !!!");
+  if (ativo) relatorio(false);
+  Serial.println("Solte o botao de emergencia e digite 'r' para rearmar ('5' imprime o CSV).");
+}
+
+void entrarPausa() {
+  desligarTudo();
+  nPausas++;
+  registrar(EV_PAUSA);
+  estado = PAUSADO;
+  atualizarFita();
+  Serial.printf("\n[PAUSA] Porta aberta na etapa %d: todos os reles abertos.\n", etapa + 1);
+  Serial.println("Feche a porta e digite 'c' para recomecar a etapa, ou 's' para encerrar.");
+}
+
+void verificarSeguranca() {
+  if (estado == EMERGENCIA) return;
+  if (digitalRead(EMERG_PINO) == EMERG_ACIONADA && emergenciaAcionada()) {
+    entrarEmergencia();
+    return;
+  }
+  bool aberta = digitalRead(PORTA_PINO) == PORTA_ABERTA && nivelEstavel(PORTA_PINO, PORTA_ABERTA);
+  if (aberta) {
+    if (estado == LIGANDO || estado == RODANDO) entrarPausa();
+    else if (estado == DESLIGANDO) {
+      desligarTudo();
+      registrar(EV_PAUSA);
+      Serial.println("[PORTA] Aberta durante o desligamento: todos os reles abertos.");
+      finalizar(false);
+    }
+    else if (releRede || releCarga || releBateria || botaoPressionado) desligarTudo();
+  }
+  if (aberta != portaAbertaAntes) {
+    portaAbertaAntes = aberta;
+    Serial.println(aberta ? "[PORTA] Aberta." : "[PORTA] Fechada.");
+  }
+}
+
+void rearmar() {
+  if (digitalRead(EMERG_PINO) == EMERG_ACIONADA || !nivelEstavel(EMERG_PINO, !EMERG_ACIONADA)) {
+    Serial.println("[BLOQUEADO] O botao de emergencia ainda esta acionado.");
+    return;
+  }
+  Serial.println("Emergencia rearmada.");
+  menu();
+}
+
+void continuarEnsaio() {
+  if (!portaFechada()) {
+    Serial.println("[BLOQUEADO] A porta ainda esta aberta.");
+    return;
+  }
+  registrar(EV_RETOMADA);
+  Serial.printf("Retomando: a etapa %d vai recomecar.\n", etapa + 1);
+  ligarNobreak();
 }
 
 // ---------- Comandos ----------
@@ -513,6 +732,7 @@ void lerTemposPersonalizados(const char* txt) {
 }
 
 void processarLinha(const char* txt) {
+  fimFita = FIM_NENHUM;   // qualquer comando encerra o verde/vermelho final
   char c = tolower(txt[0]);
 
   if (estado == MENU) {
@@ -522,7 +742,7 @@ void processarLinha(const char* txt) {
       estado = TEMPOS;
       Serial.println("Envie os 6 tempos em segundos, separados por espaco (ex.: 5 10 40 40 20 10):");
     }
-    else if (c == '4') { estado = MANUAL; leituraContinua = false; menuManual(); }
+    else if (c == '4') { estado = MANUAL; leituraContinua = false; testeFita = 0; menuManual(); }
     else if (c == '5') { imprimirCSV(); menu(); }
     else if (c == '6') { procurarPzem(); menu(); }
     else menu();
@@ -532,10 +752,26 @@ void processarLinha(const char* txt) {
     if (c == 'i') iniciarEnsaio();
     else { Serial.println("Cancelado."); menu(); }
   }
+  else if (estado == EMERGENCIA) {
+    if (c == 'r') rearmar();
+    else if (c == '5') imprimirCSV();
+    else Serial.println("Em emergencia: solte o botao e digite 'r' para rearmar.");
+  }
+  else if (estado == PAUSADO) {
+    if (c == 'c') continuarEnsaio();
+    else Serial.println("Pausado: feche a porta e digite 'c', ou 's' para encerrar.");
+  }
   else if (estado == MANUAL) {
-    if (c == 'r') { setRede(!releRede); Serial.printf("REDE %s\n", releRede ? "ON" : "OFF"); }
+    if (strchr("rcdb", c) && !portaFechada()) Serial.println("[BLOQUEADO] Porta aberta.");
+    else if (c == 'd') { setBateria(!releBateria); Serial.printf("BATERIA %s\n", releBateria ? "ON" : "OFF"); }
+    else if (c == 'r') { setRede(!releRede); Serial.printf("REDE %s\n", releRede ? "ON" : "OFF"); }
     else if (c == 'c') { setCarga(!releCarga); Serial.printf("CARGA %s\n", releCarga ? "ON" : "OFF"); }
     else if (c == 'b') pulsarBotao();
+    else if (c == 'f') {
+      const char* nome[] = {"BRANCO", "VERMELHO", "VERDE", "AZUL"};
+      testeFita = (testeFita + 1) % 4;
+      Serial.printf("Fita: deve estar %s\n", nome[testeFita]);
+    }
     else if (c == 'l') imprimirMedidas();
     else if (c == 't') { leituraContinua = !leituraContinua; Serial.printf("Leitura continua %s\n", leituraContinua ? "ON" : "OFF"); }
     else if (c == 'm') { desligarTudo(); Serial.println("Reles OFF."); menu(); }
@@ -552,10 +788,18 @@ void receberSerial() {
       nLinha = 0;
       if (estado == RODANDO || estado == LIGANDO) encerrarEnsaio(false);
       else if (estado == DESLIGANDO) {
-        Serial.println("[ATENCAO] Desligamento cancelado: o nobreak pode continuar ligado.");
-        finalizar();
+        Serial.println("[ATENCAO] Desligamento pelo botao cancelado: cortando a bateria.");
+        finalizar(true);
       }
+      else if (estado == PAUSADO) {
+        duracaoTeste = etapasIniciadas ? millis() - inicioTeste : 0;
+        ensaioCompleto = false;
+        Serial.println("ENSAIO INTERROMPIDO durante a pausa.");
+        finalizar(true);
+      }
+      else if (estado == EMERGENCIA) desligarTudo();
       else {
+        fimFita = FIM_NENHUM;
         desligarTudo();
         Serial.println("Reles OFF.");
         if (estado != MANUAL) menu();
@@ -587,8 +831,14 @@ void setup() {
   iniciarRele(RELE_REDE);
   iniciarRele(RELE_CARGA);
   iniciarRele(RELE_BOTAO);
-  iniciarRele(RELE_RES4);
+  iniciarRele(RELE_BATERIA);
+  pinMode(EMERG_PINO, INPUT_PULLDOWN);
+  pinMode(PORTA_PINO, INPUT_PULLDOWN);
   desligarTudo();
+
+  fita.begin();
+  fita.setBrightness(FITA_BRILHO);
+  atualizarFita();
 
   Serial.begin(115200);
   delay(300);
@@ -600,8 +850,8 @@ void setup() {
   inaConfigurado = iniciarINA();
   delay(400);
 
-  lerPzem(pzemEnt, ent, "PZEM entrada (0x06)");
-  lerPzem(pzemSai, sai, "PZEM saida (0x07)");
+  lerPzem(pzemEnt, ent, "PZEM entrada (0x06)", releRede);
+  lerPzem(pzemSai, sai, "PZEM saida (0x07)", releCarga);
   lerINA();
   Serial.println("\nLeitura inicial dos sensores:");
   imprimirMedidas();
@@ -609,12 +859,14 @@ void setup() {
 }
 
 void loop() {
+  verificarSeguranca();
   receberSerial();
   atualizarBotao();
   atualizarLigando();
   atualizarEnsaio();
   atualizarDesligando();
   atualizarSensores();
+  atualizarFita();
 
   if (estado == MANUAL && leituraContinua && millis() - ultimaContinua >= 1000) {
     ultimaContinua = millis();

@@ -22,12 +22,13 @@ CABECALHO = (
     "sai_V,sai_A,sai_W,sai_kWh,sai_Hz,sai_FP,bat_V,bat_A,bat_W,bat_overflow"
 )
 CABECALHO_OK = CABECALHO + ",ent_ok,sai_ok,bat_ok"   # firmware com validade por sensor
+CABECALHO_EV = CABECALHO_OK + ",evento"              # firmware com pausa e emergencia
 
 
 def validar_csv(texto):
     """Devolve o CSV normalizado ou levanta ValueError."""
     linhas = [l.strip() for l in texto.splitlines() if l.strip()]
-    if not linhas or linhas[0] not in (CABECALHO, CABECALHO_OK):
+    if not linhas or linhas[0] not in (CABECALHO, CABECALHO_OK, CABECALHO_EV):
         raise ValueError("Cabecalho do CSV nao reconhecido.")
     if len(linhas) < 2:
         raise ValueError("O CSV nao tem amostras.")
