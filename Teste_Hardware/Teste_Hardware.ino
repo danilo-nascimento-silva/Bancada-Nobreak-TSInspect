@@ -29,8 +29,8 @@
 #define ESPERA_DESLIGAR_MS 5000   // limite para a saida sumir apos o pulso
 #define SAIDA_LIGADA_V     50.0   // acima disso considera o nobreak ja ligado
 
-#define PZEM_RX      16
-#define PZEM_TX      17
+#define PZEM_RX      19
+#define PZEM_TX      18
 #define END_ENTRADA  0x06
 #define END_SAIDA    0x07
 
