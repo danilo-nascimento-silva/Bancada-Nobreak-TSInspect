@@ -6,22 +6,31 @@ O firmware (`Teste_Hardware/ProtocoloUart.ino`) envia os eventos e as medições
 
 ## Ligação
 
-| ESP32 | Raspberry Pi | |
+| ESP32 | Raspberry Pi 5 | |
 |---|---|---|
-| GPIO 17 (TX) | RX (GPIO 15, pino 10) | 3,3 V |
-| GND | GND | ver o aviso abaixo |
+| GPIO 17 (TX) | RX: GPIO 15, pino físico 10 | 3,3 V |
+| GND | GND: pino físico 6 | ver o aviso abaixo |
 
-O GPIO 16 fica reservado como RX da mesma porta e não precisa ser ligado. A porta é a `Serial1`, a 115200 baud, 8N1.
+O GPIO 16 fica reservado como RX da mesma porta e não precisa ser ligado. A porta é a `Serial1`, a 115200 baud, 8N1. Não ligue os 5 V nem os 3,3 V entre as placas e não use o conector de 3 pinos marcado **UART** no Raspberry Pi 5.
 
 > ⚠️ **Antes de ligar:** o GND do ESP32 está ligado ao negativo da bateria, e a isolação dele em relação à rede **não está confirmada**. Esta ligação leva esse GND ao Raspberry Pi e a tudo o que estiver conectado nele. Veja [PINAGEM.md](PINAGEM.md#️-gnd-comum-com-a-bateria).
 
 ## No Raspberry Pi
 
-Precisa do pyserial (`sudo apt install python3-serial`) e da porta serial habilitada, com o console serial desativado (`sudo raspi-config` → Interface Options → Serial Port).
+No Raspberry Pi 5, a UART dos GPIO 14 e 15 é a **`/dev/ttyAMA0`**. O `/dev/serial0` costuma apontar para o conector de depuração de 3 pinos.
+
+1. Em `/boot/firmware/config.txt`, depois de uma linha `[all]`, adicione `dtparam=uart0=on`.
+2. Em `sudo raspi-config` → Interface Options → Serial Port, desative o console pela serial.
+3. Reinicie e confira com `pinctrl get 14,15`: os pinos devem aparecer como `TXD0` e `RXD0`.
+4. Instale o pyserial (`sudo apt install python3-serial`) e rode:
 
 ```bash
 python3 raspberry/receber_uart.py --rotulo placa-01
 ```
+
+A porta padrão do script é `/dev/ttyAMA0`. Para usar outra, informe-a como argumento. Com `Permission denied`, rode `sudo usermod -aG dialout $USER` e entre na sessão de novo.
+
+Fora de um ensaio não há telemetria. Para testar o fio, abra ou feche o sensor da porta no menu: devem aparecer os eventos `DOOR_OPENED` e `DOOR_CLOSED`.
 
 Deixe o script rodando e opere o ensaio pelo Monitor Serial. Ao fim de cada ensaio, ele salva um CSV em `raspberry/dados/`, no formato da opção `5`, que aparece na [página de gráficos](raspberry/README.md). Se o script for encerrado com Ctrl+C no meio de um ensaio, salva o que recebeu.
 

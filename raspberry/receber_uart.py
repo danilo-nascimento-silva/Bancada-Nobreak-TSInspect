@@ -2,9 +2,12 @@
 """Recebe os dados da bancada pela UART e salva um CSV por ensaio.
 
 So le a porta serial: nao envia nada ao ESP32. Precisa do pyserial.
-  python3 receber_uart.py                      -> /dev/serial0
+  python3 receber_uart.py                      -> /dev/ttyAMA0
   python3 receber_uart.py COM5                 -> outra porta
   python3 receber_uart.py --rotulo placa-01    -> identificacao no nome do arquivo
+
+/dev/ttyAMA0 e a UART dos GPIO 14/15 no Raspberry Pi 5 (ver
+PROTOCOLO_UART.md). No Pi 5, /dev/serial0 costuma ser o conector de 3 pinos.
 
 Os arquivos vao para raspberry/dados/, no mesmo formato da opcao 5 do
 firmware, e aparecem na pagina de graficos (servidor.py).
@@ -132,7 +135,7 @@ class Receptor:
 
 def main():
     ap = argparse.ArgumentParser(description="Recebe os dados da bancada pela UART")
-    ap.add_argument("porta", nargs="?", default="/dev/serial0")
+    ap.add_argument("porta", nargs="?", default="/dev/ttyAMA0")
     ap.add_argument("--rotulo", default="", help="identificacao no nome do CSV")
     args = ap.parse_args()
 
