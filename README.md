@@ -32,6 +32,7 @@ Firmware para ESP32 que testa o hardware de uma bancada de ensaio de nobreak. El
 | INA226 SDA / SCL | GPIO 21 / 22 |
 | INA226 | `0x44` |
 | Dados da fita de LED (12 V, por buffer de 5 V) | GPIO 27 |
+| TX para o Raspberry Pi (só envio) | GPIO 17 |
 
 Para desenhar o circuito, veja [PINAGEM.md](PINAGEM.md).
 
@@ -165,6 +166,10 @@ Os dados ficam na RAM e se perdem quando o ESP32 reinicia. Reabrir o Monitor Ser
 
 As colunas `ent_ok`, `sai_ok` e `bat_ok` valem `1` com leitura válida e `0` sem leitura. Sem leitura, o valor gravado é zero e **não é uma medição**.
 
+### Receber os dados no Raspberry Pi
+
+Os eventos e as medições do ensaio também saem pela UART (GPIO 17), em JSON. No Raspberry, `python3 raspberry/receber_uart.py` mostra os dados e salva o CSV de cada ensaio automaticamente. É só envio: o Raspberry não comanda a bancada. **Ainda não testado no hardware.** Ligação, aviso de isolação e formato em [PROTOCOLO_UART.md](PROTOCOLO_UART.md).
+
 ### Ver os gráficos
 
 A página em `raspberry/` mostra o CSV em gráficos e precisa só do Python 3. Na pasta do projeto:
@@ -181,7 +186,8 @@ No Raspberry Pi, use `python3`. Abra `http://localhost:8080`. Mais detalhes em [
 |---|---|
 | `Teste_Hardware/` | Firmware da bancada, incluindo emergência, porta e fita de LED |
 | `libraries/` | Bibliotecas usadas |
-| `raspberry/` | Página de gráficos dos resultados |
+| `raspberry/` | Recepção dos dados pela UART e página de gráficos dos resultados |
+| `PROTOCOLO_UART.md` | Formato das mensagens enviadas ao Raspberry |
 | `PINAGEM.md` | Relação de IOs para o desenho do circuito |
 | `teste_ina/` | Varredura I²C e identificação do INA226 |
 | `Algoritmo_Pzem004t.ino` | Exemplo de leitura dos PZEM (usa os pinos 16/17 e os endereços `0x05`/`0x06`) |

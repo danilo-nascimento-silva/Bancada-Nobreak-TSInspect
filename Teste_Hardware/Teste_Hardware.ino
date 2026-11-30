@@ -1,6 +1,7 @@
 /*
  * Teste de hardware - bancada de nobreak (ESP32 DevKit V1)
- * Sem Raspberry. Operacao pelo Monitor Serial USB, 115200 baud.
+ * Operacao pelo Monitor Serial USB, 115200 baud. Os dados do ensaio tambem
+ * sao enviados ao Raspberry pela Serial1 (so envio): ver ProtocoloUart.ino.
  *
  * Bibliotecas: PZEM004Tv30, INA226_WE e Adafruit_NeoPixel
  * Comandos: ver menu. 's' para o ensaio e desliga todos os reles.
@@ -458,6 +459,7 @@ void aplicarEtapa() {
   setCarga(CARGA_ETAPA[etapa]);
   Serial.printf("\n>>> ETAPA %d/6 - %s (%.1f s) rede=%s carga=%s\n", etapa + 1, NOME_ETAPA[etapa],
                 tempos[etapa] / 1000.0, releRede ? "ON" : "OFF", releCarga ? "ON" : "OFF");
+  enviarEvento("STEP_STARTED");
 }
 
 // Reserva espaco no fim do buffer para os eventos; a emergencia tem a ultima vaga
@@ -508,7 +510,9 @@ void iniciarEnsaio() {
   etapasIniciadas = false;
   houveEmergencia = false;
   nPausas = 0;
+  reiniciarTelemetria();
   ligarNobreak();
+  enviarEvento("TEST_STARTED");
 }
 
 void comecarEtapas() {
@@ -537,12 +541,15 @@ void atualizarLigando() {
     comecarEtapas();
   } else if (millis() - fimBotao >= ESPERA_LIGAR_MS) {
     Serial.println("[AVISO] Saida nao detectada apos o pulso. O teste continua.");
+    enviarEvento("OUTPUT_NOT_DETECTED");
     comecarEtapas();
   }
 }
 
 void finalizar(bool cancelado) {
   desligarTudo();   // corta tambem a bateria
+  if (ensaioCompleto) enviarEvento("TEST_FINISHED", "FINISHED");
+  else enviarEvento("TEST_ABORTED", "ABORTED");
   if (erroEnsaio) fimFita = FIM_ERRO;
   else if (ensaioCompleto && !cancelado) fimFita = FIM_OK;
   else fimFita = FIM_NENHUM;
@@ -562,6 +569,7 @@ void encerrarEnsaio(bool completo) {
   pulsou = false;
   inicioFase = millis();
   estado = DESLIGANDO;
+  enviarEvento("TEST_STOPPING");
 }
 
 void atualizarDesligando() {
@@ -571,6 +579,7 @@ void atualizarDesligando() {
     // Sem saida detectada nao pulsa: o pulso poderia LIGAR o nobreak
     if (!saidaLigada()) {
       Serial.println("[AVISO] Saida nao detectada (desligada ou PZEM sem resposta): botao nao acionado.");
+      enviarEvento("SHUTDOWN_PULSE_SKIPPED");
       finalizar(false);
     } else {
       pulsou = true;
@@ -582,6 +591,7 @@ void atualizarDesligando() {
   } else if (millis() - fimBotao >= ESPERA_DESLIGAR_MS) {
     Serial.println("[ATENCAO] A saida do nobreak continuou energizada apos o pulso. Cortando a bateria; confirme com multimetro.");
     erroEnsaio = true;
+    enviarEvento("OUTPUT_STILL_ON");
     finalizar(false);
   }
 }
@@ -622,6 +632,8 @@ void entrarEmergencia() {
   estado = EMERGENCIA;
   fimFita = FIM_NENHUM;
   atualizarFita();
+  enviarEvento("EMERGENCY");
+  if (ativo) enviarEvento("TEST_ABORTED");   // estado EMERGENCY: nao passa por finalizar()
   Serial.println("\n!!! PARADA DE EMERGENCIA: todos os reles abertos !!!");
   if (ativo) relatorio(false);
   Serial.println("Solte o botao de emergencia e digite 'r' para rearmar ('5' imprime o CSV).");
@@ -633,6 +645,7 @@ void entrarPausa() {
   registrar(EV_PAUSA);
   estado = PAUSADO;
   atualizarFita();
+  enviarEvento("TEST_PAUSED");
   Serial.printf("\n[PAUSA] Porta aberta na etapa %d: todos os reles abertos.\n", etapa + 1);
   Serial.println("Feche a porta e digite 'c' para recomecar a etapa, ou 's' para encerrar.");
 }
@@ -657,6 +670,7 @@ void verificarSeguranca() {
   if (aberta != portaAbertaAntes) {
     portaAbertaAntes = aberta;
     Serial.println(aberta ? "[PORTA] Aberta." : "[PORTA] Fechada.");
+    enviarEvento(aberta ? "DOOR_OPENED" : "DOOR_CLOSED");
   }
 }
 
@@ -677,6 +691,7 @@ void continuarEnsaio() {
   registrar(EV_RETOMADA);
   Serial.printf("Retomando: a etapa %d vai recomecar.\n", etapa + 1);
   ligarNobreak();
+  enviarEvento("TEST_RESUMED");
 }
 
 // ---------- Comandos ----------
@@ -841,6 +856,7 @@ void setup() {
   atualizarFita();
 
   Serial.begin(115200);
+  iniciarProtocolo();
   delay(300);
 
   pzemEnt = PZEM004Tv30(Serial2, PZEM_RX, PZEM_TX, END_ENTRADA);
@@ -867,6 +883,7 @@ void loop() {
   atualizarDesligando();
   atualizarSensores();
   atualizarFita();
+  atualizarTelemetria();
 
   if (estado == MANUAL && leituraContinua && millis() - ultimaContinua >= 1000) {
     ultimaContinua = millis();
