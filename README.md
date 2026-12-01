@@ -147,6 +147,7 @@ Os 12,8 V consideram a queda do diodo. Com a fonte em 13,5 V, a bateria fica em 
 |---|---|---|
 | Emergência | Abre todos os relés e encerra o ensaio | Solte o botão e envie `r` |
 | Porta aberta no ensaio | Abre todos os relés e pausa, sem limite de tempo | Feche a porta e envie `c`: o nobreak é religado e a **etapa recomeça**. `s` encerra |
+| Porta aberta na espera do carregador | Cancela o ensaio antes de energizar | Feche a porta e inicie de novo |
 | Porta aberta fora do ensaio | Bloqueia o início e, no manual, os relés | Feche a porta |
 
 No CSV, a coluna `evento` vale `0` normal, `1` pausa, `2` retomada e `3` emergência. Na linha do evento, as medições são as últimas antes do corte e não entram nas médias. Depois de uma pausa, a média da etapa usa só a última tentativa.

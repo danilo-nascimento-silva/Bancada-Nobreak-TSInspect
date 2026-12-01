@@ -141,7 +141,7 @@ Enviada somente durante o ensaio (`STARTING`, `RUNNING`, `STOPPING` e `PAUSED`),
 - Com `valid: false`, os valores são omitidos: **não há medição**. Um PZEM sem tensão AC não responde.
 - Corrente e potência da bateria: **positivo é descarga, negativo é carga**.
 - `relays` é o estado comandado pelo firmware, não a confirmação do contato. `charger` é o relé que carrega a bateria pela fonte, sempre desligado durante o ensaio.
-- `STARTING` inclui a espera de até 30 s após cortar o carregador, antes de energizar a bancada.
+- `STARTING` inclui a espera de até 30 s após cortar o carregador, antes de energizar a bancada. Abrir a porta nessa espera cancela o ensaio (`TEST_ABORTED`), mesmo que ela seja fechada em seguida.
 - `safety` é a leitura direta dos pinos, sem o filtro usado pelas proteções.
 
 Eventos e telemetria não têm confirmação de recebimento nem reenvio: o que for enviado com o Raspberry desligado se perde. O CSV da opção `5` continua disponível no ESP32.

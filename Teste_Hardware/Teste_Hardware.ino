@@ -798,6 +798,8 @@ void verificarSeguranca() {
   bool aberta = digitalRead(PORTA_PINO) == PORTA_ABERTA && nivelEstavel(PORTA_PINO, PORTA_ABERTA);
   if (aberta) {
     if (estado == LIGANDO || estado == RODANDO) entrarPausa();
+    // Cancela na hora: fechar a porta antes do fim da espera nao pode energizar a bancada
+    else if (estado == AGUARDANDO) cancelarAguardando("porta aberta");
     else if (estado == DESLIGANDO) {
       desligarTudo();
       registrar(EV_PAUSA);
