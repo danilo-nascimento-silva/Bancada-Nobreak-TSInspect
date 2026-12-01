@@ -18,8 +18,20 @@ import numpy as np
 from . import config
 
 
+# Imagens logo apos abrir a camera podem vir zeradas ou ser de uma captura anterior
+DESCARTE_INICIAL = 30
+TEMP_MIN_C, TEMP_MAX_C = -40.0, 700.0    # fora disto a imagem nao e uma leitura valida
+
+
 def raw_para_celsius(raw):
     return raw.astype(np.float32) / 100.0 - 273.15
+
+
+def frame_valido(raw):
+    if raw is None or raw.dtype != np.uint16:
+        return False
+    c = raw_para_celsius(raw)
+    return bool(c.min() >= TEMP_MIN_C and c.max() <= TEMP_MAX_C)
 
 
 class _GravadorBase:
@@ -29,6 +41,9 @@ class _GravadorBase:
         self.t0 = None
         self.n = 0
         self.incompletos = 0
+        self.descartados = 0                          # leituras impossiveis, nao salvas
+        self.erro = None                              # falha que impede continuar gravando
+        self._instante = None                         # quando o ultimo frame foi salvo
         self.intervalo_s = config.FRAME_INTERVALO_S   # segundos entre frames salvos (0 = todos)
         self.ultimo = None                            # {"t_ms","tmin_c","tmedia_c","tmax_c"} do ultimo frame salvo
         self._ultimo = -1e9
@@ -58,6 +73,9 @@ class _GravadorBase:
             self.pasta = pasta
             self.n = 0
             self.incompletos = 0
+            self.descartados = 0
+            self.erro = None
+            self._instante = None
             self._ultimo = -1e9
             self._csv = open(os.path.join(pasta, "frames.csv"), "w", newline="", encoding="utf-8")
             self._w = csv.writer(self._csv)
@@ -70,8 +88,14 @@ class _GravadorBase:
     def t_ms(self):
         return int((time.monotonic() - self.t0) * 1000)
 
+    def idade_frame_s(self):
+        """Segundos desde o ultimo frame salvo; None antes do primeiro."""
+        return None if self._instante is None else round(time.monotonic() - self._instante, 1)
+
     def parar_gravacao(self):
         with self._lock:
+            if not self.gravando:
+                return
             self.gravando = False
             if self._csv:
                 self._csv.close()
@@ -89,14 +113,20 @@ class _GravadorBase:
         with self._lock:
             if not self.gravando:
                 return
+            if not frame_valido(raw):
+                self.descartados += 1
+                return
             t = time.monotonic() - self.t0
             self._ultimo = t
             nome = "frame_%06d_%d.png" % (self.n, int(t * 1000))
-            cv2.imwrite(os.path.join(self.pasta, "frames", nome), raw)
+            if not cv2.imwrite(os.path.join(self.pasta, "frames", nome), raw):
+                self.erro = "nao foi possivel salvar a imagem (disco cheio?)"
+                return
             c = raw_para_celsius(raw)
             self._w.writerow([self.n, nome, int(t * 1000), "%.2f" % c.min(), "%.2f" % c.mean(), "%.2f" % c.max()])
             self._csv.flush()
-            self.ultimo = {"n": self.n, "t_ms": int(t * 1000), "tmin_c": round(float(c.min()), 2),
+            self._instante = time.monotonic()
+            self.ultimo = {"n": self.n, "arquivo": nome, "t_ms": int(t * 1000), "tmin_c": round(float(c.min()), 2),
                            "tmedia_c": round(float(c.mean()), 2), "tmax_c": round(float(c.max()), 2)}
             self.n += 1
 
@@ -155,6 +185,7 @@ class Gravador(_GravadorBase):
 
     def _loop(self):
         P = self.PySpin
+        descartar = DESCARTE_INICIAL
         while not self._parar.is_set():
             try:
                 im = self.cam.GetNextImage(1000)
@@ -163,6 +194,9 @@ class Gravador(_GravadorBase):
             try:
                 if im.IsIncomplete():
                     self.incompletos += 1
+                    continue
+                if descartar:
+                    descartar -= 1
                     continue
                 if not self._deve_salvar():
                     continue

@@ -207,6 +207,7 @@ No Raspberry Pi, use `python3`. Abra `http://localhost:8080`. Mais detalhes em [
 | Caminho | Conteúdo |
 |---|---|
 | `Teste_Hardware/` | Firmware da bancada, incluindo emergência, porta e fita de LED |
+| `camera_flir/` | Gravação e análise da câmera térmica FLIR, comandada pelo painel ([detalhes](camera_flir/README_PI.md)) |
 | `libraries/` | Bibliotecas usadas |
 | `raspberry/` | Painel web, recepção e comando pela UART e página de gráficos dos resultados |
 | `PROTOCOLO_UART.md` | Comunicação com o Raspberry |

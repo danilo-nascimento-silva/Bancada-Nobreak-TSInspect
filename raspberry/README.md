@@ -27,6 +27,26 @@ python3 raspberry/painel.py
 - Ensaios iniciados no Monitor Serial também aparecem e têm o CSV salvo.
 - Só um programa pode usar a porta serial: não rode junto com `controlar.py` nem `receber_uart.py`.
 
+### Câmera térmica
+
+O painel comanda o [serviço da câmera](../camera_flir/README_PI.md), que precisa estar rodando no mesmo Raspberry
+(`http://127.0.0.1:8000`; outro endereço com `--camera`). **A integração ainda não foi testada no Raspberry nem na
+bancada.**
+
+| Situação | O que o painel faz |
+|---|---|
+| Antes do `START` | Abre a câmera e grava 10 s da placa fria. **PARAR**, porta aberta ou falha cancelam sem energizar |
+| Câmera ou serviço indisponível | **Bloqueia o início** |
+| Câmera ou serviço falha durante o ensaio (cerca de 6 a 10 s para perceber) | Manda **PARAR** e mostra o aviso |
+| Depois do fim | A câmera grava mais 30 s; até terminar, não inicia outro ensaio com câmera |
+| **Rodar sem câmera térmica** | Exige uma segunda confirmação; o CSV leva `sem-termica` no nome. Vale para um ensaio |
+
+- **Isso não é proteção contra aquecimento:** nenhum limite de temperatura para a bancada, e a parada por falha é um comando por software.
+- A regra vale **só para ensaios iniciados pelo painel**. `controlar.py` e o Monitor Serial não usam a câmera.
+- Se um ensaio estiver em pausa há mais de 1 h, a gravação é encerrada e o painel manda parar.
+- Ao lado de cada CSV analisado fica um `.termica.json` com o nome da gravação e o resultado.
+- A imagem aparece no painel durante a gravação, inclusive pela rede.
+
 ## Página de resultados
 
 Mostra em gráficos o CSV gerado pelo firmware (opção `5`). Roda no Raspberry Pi só com o Python 3: não precisa de internet nem de bibliotecas extras.

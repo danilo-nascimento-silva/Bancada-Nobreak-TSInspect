@@ -1,91 +1,126 @@
 """
-Gerente de testes (web). Executar:   python3.10 -m servidor.app      (porta PORTA_WEB, padrao 8000)
+Servico da camera termica.   python3.10 -m servidor.app      (porta PORTA_WEB, padrao 8000)
 
-Sem autenticacao: use apenas em rede de laboratorio confiavel.
+/api/camera/*  gravacao comandada pelo painel da bancada. So aceita o proprio
+               Raspberry (localhost): pela rede ninguem inicia nem encerra.
+/  e /api/ensaios*  historico das gravacoes, visivel na rede, sem senha.
+
+Variavel CAMERA_FALSA=1 usa a camera sintetica (teste sem hardware).
 """
 import os
+from urllib.parse import urlsplit
 
+import cv2
 from flask import Flask, Response, jsonify, request, send_from_directory
 
-from ensaio import receita as rc
-from .gerente import Gerente, Ocupado
+from ensaio.camera import Gravador, GravadorFalso
+from ensaio.imagem import jpeg
+from ensaio.sessao import CameraErro, Ocupada, SemSessao, Servico
+from .gerente import Historico
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-app = Flask(__name__, static_folder=None)
-gerente = Gerente()
 
 
 def _erro(msg, codigo):
     return jsonify({"erro": msg}), codigo
 
 
-@app.get("/")
-def index():
-    return send_from_directory(os.path.join(AQUI, "static"), "index.html")
+def _jpg(dados):
+    return Response(dados, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
-@app.get("/api/receitas")
-def api_receitas():
-    return jsonify(rc.listar())
+def criar_app(servico, historico=None):
+    app = Flask(__name__, static_folder=None)
+    historico = historico or Historico()
 
+    @app.before_request
+    def so_localhost_na_camera():
+        if not request.path.startswith("/api/camera/"):
+            return None
+        nome = urlsplit("//" + request.host).hostname
+        if request.remote_addr not in ("127.0.0.1", "::1") or nome not in ("localhost", "127.0.0.1", "::1"):
+            return _erro("A camera so e comandada pelo proprio Raspberry.", 403)
+        # Exigir JSON impede que outro site comande pelo navegador da bancada
+        if request.method == "POST" and not request.is_json:
+            return _erro("Envie JSON.", 415)
+        return None
 
-@app.get("/api/receitas/<nome>")
-def api_receita(nome):
-    try:
-        return jsonify(rc.carregar(nome))
-    except (ValueError, OSError) as e:
-        return _erro(str(e), 404)
+    def corpo():
+        d = request.get_json(silent=True)
+        if not isinstance(d, dict):
+            raise ValueError("pedido invalido")
+        return d
 
+    def executar(funcao):
+        try:
+            return jsonify(funcao(corpo()))
+        except Ocupada as e:
+            return _erro(str(e), 409)
+        except SemSessao as e:
+            return _erro(str(e), 410)
+        except CameraErro as e:
+            return _erro(str(e), 503)
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            return _erro("pedido invalido: %s" % e, 400)
+        except OSError as e:
+            return _erro(str(e), 500)
 
-@app.get("/api/estado")
-def api_estado():
-    return jsonify(gerente.snapshot())
+    @app.get("/api/camera/estado")
+    def camera_estado():
+        return jsonify(servico.estado())
 
+    @app.post("/api/camera/iniciar")
+    def camera_iniciar():
+        return executar(lambda d: servico.iniciar(str(d.get("placa") or ""), d.get("tempos_ms")))
 
-@app.post("/api/iniciar")
-def api_iniciar():
-    d = request.get_json(silent=True) or {}
-    try:
-        test_id = gerente.iniciar(d.get("receita", ""), d.get("placa"), d.get("esp32", "simulado"),
-                                  d.get("camera", "real"))
-        return jsonify({"ok": True, "test_id": test_id}), 202
-    except Ocupado as e:
-        return _erro(str(e), 409)
-    except (ValueError, OSError) as e:
-        return _erro(str(e), 400)
+    @app.post("/api/camera/dados")
+    def camera_dados():
+        return executar(lambda d: servico.dados(d.get("sessao"), d.get("eventos", []), d.get("telemetria", [])))
 
+    @app.post("/api/camera/encerrar")
+    def camera_encerrar():
+        return executar(lambda d: servico.encerrar(d.get("sessao"), d.get("resultado")))
 
-@app.post("/api/cancelar")
-def api_cancelar():
-    return jsonify({"ok": gerente.pedir_cancelamento()})
+    @app.get("/api/camera/imagem")
+    def camera_imagem():
+        caminho = servico.imagem_atual()
+        if not caminho:
+            return _erro("sem imagem", 404)
+        try:
+            return _jpg(jpeg(cv2.imread(caminho, cv2.IMREAD_UNCHANGED)))
+        except (FileNotFoundError, OSError) as e:
+            return _erro(str(e), 404)
 
+    @app.get("/")
+    def index():
+        return send_from_directory(os.path.join(AQUI, "static"), "index.html")
 
-@app.get("/api/ensaios")
-def api_ensaios():
-    return jsonify(gerente.listar_ensaios())
+    @app.get("/api/ensaios")
+    def api_ensaios():
+        return jsonify(historico.listar_ensaios())
 
+    @app.get("/api/ensaios/<nome>")
+    def api_ensaio(nome):
+        try:
+            return jsonify(historico.detalhe(nome))
+        except (ValueError, FileNotFoundError) as e:
+            return _erro(str(e), 404)
 
-@app.get("/api/ensaios/<nome>")
-def api_ensaio(nome):
-    try:
-        return jsonify(gerente.detalhe(nome))
-    except (ValueError, FileNotFoundError) as e:
-        return _erro(str(e), 404)
+    @app.get("/api/ensaios/<nome>/imagem/<int:n>")
+    def api_imagem(nome, n):
+        try:
+            return _jpg(historico.imagem(nome, n, request.args.get("rois", "1") != "0",
+                                         request.args.get("lo", type=float), request.args.get("hi", type=float)))
+        except (ValueError, FileNotFoundError) as e:
+            return _erro(str(e), 404)
 
-
-@app.get("/api/ensaios/<nome>/imagem/<int:n>")
-def api_imagem(nome, n):
-    try:
-        lo = request.args.get("lo", type=float)
-        hi = request.args.get("hi", type=float)
-        jpg = gerente.imagem(nome, n, request.args.get("rois", "1") != "0", lo, hi)
-        return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
-    except (ValueError, FileNotFoundError) as e:
-        return _erro(str(e), 404)
+    return app
 
 
 def main():
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORTA_WEB", "8000")), threaded=True)
+    falsa = os.environ.get("CAMERA_FALSA") == "1"
+    servico = Servico(GravadorFalso if falsa else Gravador, "falsa" if falsa else "real")
+    criar_app(servico).run(host="0.0.0.0", port=int(os.environ.get("PORTA_WEB", "8000")), threaded=True)
 
 
 if __name__ == "__main__":

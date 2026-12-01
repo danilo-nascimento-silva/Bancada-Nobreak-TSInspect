@@ -35,7 +35,7 @@ ENV GENICAM_GENTL64_PATH=/opt/spinnaker/lib/spinnaker-gentl
 RUN mkdir /tmp/pyspin && tar -xzf /tmp/pyspin.tar.gz -C /tmp/pyspin --wildcards '*.whl' \
     && python3.10 -m pip install --upgrade pip \
     && python3.10 -m pip install "$(find /tmp/pyspin -name '*.whl' | head -1)" \
-    && python3.10 -m pip install opencv-python-headless "numpy<2.0" pyserial flask \
+    && python3.10 -m pip install opencv-python-headless "numpy<2.0" flask \
     && rm -rf /tmp/sdk /tmp/sdk.tar.gz /tmp/pyspin /tmp/pyspin.tar.gz
 
 COPY ensaio/ /app/ensaio/
@@ -43,5 +43,5 @@ COPY modos/ /app/modos/
 COPY servidor/ /app/servidor/
 COPY receitas/ /app/receitas/
 
-# Padrao: ensaio real (camera + ESP32). Outros modos: ver README_PI.md
-CMD ["python3.10", "-u", "-m", "modos.ensaio_completo"]
+# Padrao: servico de gravacao. Ver README_PI.md
+CMD ["python3.10", "-u", "-m", "servidor.app"]

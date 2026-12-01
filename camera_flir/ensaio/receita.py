@@ -21,8 +21,6 @@ Metricas: tmax_c, tmedia_c, dt_baseline_c, dtmax_pixel_c, taxa_c_min, area_quent
 import json
 import os
 
-from . import config
-
 LARGURA, ALTURA = 640, 480
 METRICAS = ("tmax_c", "tmedia_c", "dt_baseline_c", "dtmax_pixel_c", "taxa_c_min", "area_quente_px")
 CAMERA_PADRAO = {"intervalo_s": 1.0, "pre_roll_s": 5.0, "pos_roll_s": 10.0, "emissividade": 0.95, "distancia_m": 0.30}
@@ -133,13 +131,3 @@ def listar():
             out.append({"nome": nome, "descricao": "", "duracao_s": None, "n_rois": 0, "n_criterios": 0,
                         "erros": ["JSON ilegivel: %s" % e]})
     return out
-
-
-def da_config():
-    """Receita montada com as variaveis de ambiente (uso dos modos de linha de comando sem --receita)."""
-    return normalizar({
-        "nome": "env", "descricao": "montada das variaveis de ambiente",
-        "etapas_ms": config.TEMPOS_MS, "telemetria_ms": config.TELEMETRIA_MS,
-        "camera": {"intervalo_s": config.FRAME_INTERVALO_S, "pre_roll_s": config.PRE_ROLL_S,
-                   "pos_roll_s": config.POS_ROLL_S},
-    })

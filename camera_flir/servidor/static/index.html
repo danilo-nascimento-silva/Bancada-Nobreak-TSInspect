@@ -43,33 +43,10 @@ canvas{width:100%;height:220px;display:block}
 </style>
 </head>
 <body>
-<header><h1>Bancada térmica &middot; gerente de testes</h1><span id="chipEstado" class="chip mu">ocioso</span></header>
+<header><h1>Bancada térmica &middot; histórico</h1></header>
 <main>
 
-<section class="card">
-  <h2>Novo ensaio</h2>
-  <div class="row">
-    <div><label for="selReceita">Receita</label><select id="selReceita"></select></div>
-    <div><label for="inPlaca">Placa (identificação)</label><input id="inPlaca" placeholder="ex.: P07" maxlength="30"></div>
-    <div><label for="selEsp">ESP32</label><select id="selEsp"><option value="simulado">Simulado</option><option value="uart">Real (UART)</option></select></div>
-    <div><label for="selCam">Câmera</label><select id="selCam"><option value="real">Real (FLIR A70)</option><option value="falsa">Sintética (teste)</option></select></div>
-  </div>
-  <p id="descReceita" class="mu" style="margin:10px 0 0"></p>
-  <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
-    <button id="btIniciar">Iniciar ensaio</button>
-    <button id="btCancelar" class="ko hide">Cancelar ensaio</button>
-  </div>
-  <div id="msg" class="err"></div>
-</section>
-
-<section class="card" id="cardAndamento">
-  <h2>Andamento</h2>
-  <div id="fase" style="font-weight:600">Nenhum ensaio em andamento.</div>
-  <div class="steps" id="steps"></div>
-  <div class="bar"><div id="prog"></div></div>
-  <div class="kv" id="kv"></div>
-  <pre id="log" class="hide"></pre>
-</section>
+<section class="card">Os ensaios são iniciados e acompanhados no <b>painel da bancada</b> (porta 8080). Aqui fica o histórico das gravações térmicas.</section>
 
 <section class="card">
   <h2>Histórico</h2>
@@ -91,46 +68,10 @@ canvas{width:100%;height:220px;display:block}
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const NOMES_FASE={ocioso:'Ocioso',iniciando:'Iniciando…',configurando:'Configurando o ESP32…',pre_roll:'Pré-roll: gravando a placa fria',rodando:'Ensaio em andamento',pos_roll:'Pós-roll: gravando após o fim',analisando:'Analisando…',concluido:'Concluído',erro:'Erro'};
-let receitas=[],selecionado=null,ultimoOcupado=false,serie=[],eventos=[];
+let selecionado=null,serie=[],eventos=[];
 
 async function api(url,opt){const r=await fetch(url,opt);const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.erro||r.statusText);return j}
-const fmtDur=s=>s==null?'—':(s>=60?Math.floor(s/60)+' min '+Math.round(s%60)+' s':Math.round(s)+' s');
-const chipVer=v=>{const m={aprovado:['ok','Aprovado'],reprovado:['ko','Reprovado'],sem_criterios:['mu','Sem critérios'],nao_concluido:['wa','Não concluído'],sem_dados:['wa','Sem dados'],erro_analise:['ko','Erro na análise']}[v]||['mu',v||'—'];return `<span class="chip ${m[0]}">${esc(m[1])}</span>`};
-
-async function carregarReceitas(){
-  receitas=await api('/api/receitas');const s=$('selReceita');s.innerHTML='';
-  receitas.forEach(r=>{const o=document.createElement('option');o.value=r.nome;o.textContent=r.nome+(r.erros.length?' (inválida)':'');s.appendChild(o)});mostrarDesc()}
-function mostrarDesc(){const r=receitas.find(x=>x.nome===$('selReceita').value);
-  $('descReceita').textContent=!r?'':(r.erros.length?'Erros: '+r.erros.join('; '):`${r.descricao||''}  ·  duração ${fmtDur(r.duracao_s)}  ·  ${r.n_rois} ROI(s), ${r.n_criterios} critério(s)`)}
-$('selReceita').onchange=mostrarDesc;
-
-$('btIniciar').onclick=async()=>{$('msg').textContent='';
-  try{await api('/api/iniciar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({receita:$('selReceita').value,placa:$('inPlaca').value,esp32:$('selEsp').value,camera:$('selCam').value})});atualizar()}
-  catch(e){$('msg').textContent=e.message}};
-$('btCancelar').onclick=async()=>{if(confirm('Cancelar o ensaio? O ESP32 receberá STOP.')){await api('/api/cancelar',{method:'POST'});atualizar()}};
-
-function desenharEtapas(e){const w=$('steps');if(!w.children.length){for(let i=0;i<6;i++){const d=document.createElement('div');d.className='step';d.textContent='Etapa '+i;w.appendChild(d)}}
-  const at=(e.fase==='rodando'||e.fase==='pos_roll'||e.fase==='analisando'||e.fase==='concluido')&&e.etapa!=null?e.etapa:-1;
-  [...w.children].forEach((d,i)=>{d.className='step'+(e.fase==='rodando'&&i===at?' on':'')+((i<at||(e.fase!=='rodando'&&at>=0&&e.resultado==='TEST_FINISHED'))?' done':'')})}
-
-async function atualizar(){
-  let e;try{e=await api('/api/estado')}catch(x){$('chipEstado').textContent='sem conexão';$('chipEstado').className='chip ko';return}
-  const oc=e.ocupado;$('btIniciar').disabled=oc;$('btCancelar').classList.toggle('hide',!oc);$('btCancelar').disabled=e.cancelando;
-  const ch=$('chipEstado');ch.textContent=oc?(e.cancelando?'cancelando…':'em ensaio'):'ocioso';ch.className='chip '+(oc?'wa':'mu');
-  let t=NOMES_FASE[e.fase]||e.fase;if(e.receita)t+=` — ${e.receita}`+(e.placa?` / placa ${e.placa}`:'');
-  $('fase').textContent=oc||e.fase!=='ocioso'?t:'Nenhum ensaio em andamento.';
-  desenharEtapas(e);
-  const pct=e.decorrido_s!=null&&e.duracao_prevista_s?Math.min(100,e.decorrido_s/e.duracao_prevista_s*100):0;
-  $('prog').style.width=(oc?pct:(e.fase==='concluido'?100:0))+'%';
-  const kv=[];if(e.frame){kv.push(['Câmera mín/méd/máx',`${e.frame.tmin_c} / ${e.frame.tmedia_c} / ${e.frame.tmax_c} °C`]);kv.push(['Frames salvos',e.frames_salvos])}
-  if(e.telemetria){const q=e.telemetria;kv.push(['Relés rede / carga',`${q.rele_rede?'ON':'off'} / ${q.rele_carga?'ON':'off'}`]);kv.push(['Vin / Vout',`${q.vin_v??'—'} / ${q.vout_v??'—'} V`]);kv.push(['Vbat',`${q.vbat_v??'—'} V`])}
-  if(oc||e.fase==='concluido'){kv.push(['Decorrido',fmtDur(e.decorrido_s)+' de '+fmtDur(e.duracao_prevista_s)])}
-  if(e.fase==='concluido'){kv.push(['Resultado',e.resultado||'—']);}
-  $('kv').innerHTML=kv.map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')+(e.fase==='concluido'?`<div><span>Veredito</span><b>${chipVer(e.veredito)}</b></div>`:'');
-  const lg=$('log');lg.classList.toggle('hide',!e.log.length);lg.textContent=e.log.join('\n');lg.scrollTop=lg.scrollHeight;
-  if(e.erro){$('fase').innerHTML='<span class="err">Erro: '+esc(e.erro)+'</span>'}
-  if(ultimoOcupado&&!oc)carregarHistorico();ultimoOcupado=oc}
+const chipVer=v=>{const m={aprovado:['ok','Aprovado'],reprovado:['ko','Reprovado'],sem_criterios:['mu','Sem critérios'],nao_concluido:['wa','Não concluído'],sem_dados:['wa','Sem dados'],erro_analise:['ko','Erro na análise'],erro_camera:['ko','Câmera falhou']}[v]||['mu',v||'—'];return `<span class="chip ${m[0]}">${esc(m[1])}</span>`};
 
 async function carregarHistorico(){
   const l=await api('/api/ensaios');const tb=$('tbHist').tBodies[0];
@@ -169,7 +110,7 @@ function desenharGrafico(){const cv=$('cv'),dpr=window.devicePixelRatio||1,W=cv.
   g.fillStyle=ko;g.fillText('máx',W-P.r-60,P.t+12);g.fillStyle=ac;g.fillText('média',W-P.r-34,P.t+12)}
 window.addEventListener('resize',desenharGrafico);
 
-(async()=>{await carregarReceitas();await carregarHistorico();atualizar();setInterval(atualizar,1000);setInterval(carregarHistorico,15000)})();
+carregarHistorico();setInterval(carregarHistorico,15000);
 </script>
 </body>
 </html>

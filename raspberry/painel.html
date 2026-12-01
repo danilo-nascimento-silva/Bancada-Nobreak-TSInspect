@@ -64,6 +64,9 @@ dialog { background: var(--sup); color: var(--tx1); border: 2px solid var(--verm
 dialog::backdrop { background: #0009; }
 dialog .marca { flex-direction: row; align-items: center; gap: 10px; color: var(--tx1); font-size: 15px; margin: 12px 0; }
 dialog input[type=checkbox] { min-height: 0; width: 26px; height: 26px; flex: none; }
+#termica img { width: 100%; max-width: 640px; border-radius: 6px; display: block; }
+.marca { flex-direction: row; align-items: center; gap: 10px; color: var(--tx1); font-size: 14px; }
+.marca input[type=checkbox] { min-height: 0; width: 26px; height: 26px; flex: none; }
 .rodape { color: var(--tx2); font-size: 12px; margin-top: 12px; }
 [hidden] { display: none !important; }
 @media (max-width: 640px) {
@@ -98,6 +101,12 @@ dialog input[type=checkbox] { min-height: 0; width: 26px; height: 26px; flex: no
 
   <div class="grade3" id="medidas"></div>
 
+  <section class="cartao" id="termica">
+    <h2>Câmera térmica</h2>
+    <p class="menor" id="cameraTexto" role="status"></p>
+    <img id="cameraImagem" alt="Imagem térmica mais recente" hidden>
+  </section>
+
   <section class="cartao">
     <h2>Relés (comando do ESP32) e segurança</h2>
     <div class="fichas" id="fichas"></div>
@@ -117,6 +126,7 @@ dialog input[type=checkbox] { min-height: 0; width: 26px; height: 26px; flex: no
       <button id="iniciar" disabled>Iniciar ensaio...</button>
     </div>
     <div id="personalizado" hidden></div>
+    <p><label class="marca"><input type="checkbox" id="semCamera">Rodar sem câmera térmica</label></p>
     <p class="menor" id="bloqueio" role="status"></p>
   </section>
   <section class="cartao menor" id="soVer" hidden>Acesso pela rede: você pode acompanhar, ver os resultados e parar. Para iniciar ou rearmar a emergência, use a tela da bancada em <b>http://localhost:8080</b>.</section>
@@ -133,6 +143,7 @@ dialog input[type=checkbox] { min-height: 0; width: 26px; height: 26px; flex: no
   <h2>O ensaio vai ENERGIZAR a bancada</h2>
   <p id="resumo"></p>
   <label class="marca"><input type="checkbox" id="ciente">Estou junto à bancada e ninguém está mexendo nela.</label>
+  <label class="marca" id="linhaSemCamera" hidden><input type="checkbox" id="cienteSemCamera">Aceito rodar SEM ANÁLISE TÉRMICA: a câmera não vai vigiar nem gravar a placa.</label>
   <div class="linha">
     <button id="cancelar">Cancelar</button>
     <button id="confirmar" disabled>Iniciar agora</button>
@@ -217,6 +228,36 @@ function medida(titulo, g) {
   el(caixa, "div", resto, "menor");
 }
 
+const VEREDITOS = {
+  aprovado: "aprovado pelos critérios térmicos", reprovado: "REPROVADO pelos critérios térmicos",
+  sem_criterios: "gravada; sem critérios definidos, não aprova nem reprova",
+  nao_concluido: "gravada; ensaio não concluído, sem análise", sem_dados: "sem dados para analisar",
+  erro_analise: "erro na análise", erro_camera: "a câmera falhou",
+};
+let ultimaImagem = 0;
+
+function desenharCamera() {
+  const c = dados && dados.camera, t = dados && dados.termica;
+  let texto;
+  if (!c) texto = "Sem contato com o painel.";
+  else if (dados.preparo && dados.preparo.fase !== "iniciando" && !(t && t.modo === "sem"))
+    texto = dados.preparo.fase === "abrindo" ? "Abrindo a câmera..." : `Gravando a referência da placa fria: ${dados.preparo.resta_s} s.`;
+  else if (t && t.modo === "sem") texto = "Este ensaio está SEM ANÁLISE TÉRMICA.";
+  else if (c.gravando) texto = { pos_roll: "Gravando após o fim do ensaio...", analisando: "Analisando..." }[c.fase] || "Gravando.";
+  else if (t && t.veredito) texto = `Última análise térmica: ${VEREDITOS[t.veredito] || t.veredito}.` + (t.falha ? ` (${t.falha})` : "");
+  else texto = c.servico_ok ? "Serviço da câmera respondendo. A imagem aparece quando um ensaio começa." : `Câmera indisponível: ${c.erro}`;
+  if (c && c.gravando && c.frame) texto += ` Máx. ${c.frame.tmax_c.toFixed(1)} °C · média ${c.frame.tmedia_c.toFixed(1)} °C (cena inteira, medição não validada).`;
+  $("cameraTexto").textContent = texto;
+
+  const imagem = $("cameraImagem");
+  if (!(c && c.gravando && c.frame)) { imagem.hidden = true; imagem.removeAttribute("src"); return; }
+  if (Date.now() - ultimaImagem > 1500) {
+    ultimaImagem = Date.now();
+    imagem.src = "/api/camera/imagem?t=" + ultimaImagem;
+    imagem.hidden = false;
+  }
+}
+
 function ficha(texto, classe) { el($("fichas"), "span", texto, "ficha " + (classe || "")); }
 
 function desenhar() {
@@ -226,6 +267,8 @@ function desenhar() {
   else if (!s) [titulo, cor, detalhe] = ["ESP32 sem comunicação", "vermelho", dados.erro_porta || "Verifique alimentação, fios e porta serial. Se houver um ensaio, confira a bancada no local."];
   else [titulo, cor, detalhe] = ESTADOS[s.state] || [s.state, "amarelo", ""];
   if (s && s.state === "RUNNING") detalhe = `Etapa ${s.step + 1} de 6: ${ETAPAS[s.step]}` + (dados.medidas ? ` · ${(dados.medidas.test_ms / 1000).toFixed(0)} s` : "");
+  if (dados && dados.preparo) detalhe = dados.preparo.fase === "iniciando" ? "Iniciando o ensaio..." :
+    "Preparando a câmera antes de energizar a bancada. PARAR cancela.";
   if (dados && dados.parando) detalhe = "Enviando PARAR... " + detalhe;
   $("estado").textContent = titulo;
   $("estado").dataset.cor = cor;
@@ -269,7 +312,7 @@ function desenhar() {
   }
 
   // Alertas: STOP sem confirmacao, ou evento grave do ensaio mais recente
-  let alerta = dados && dados.aviso_stop;
+  let alerta = dados && (dados.aviso_stop || dados.aviso_camera);
   if (!alerta && dados) {
     let rearmada = false;   // a lista vai do evento mais novo ao mais antigo
     for (const e of dados.eventos) {
@@ -288,14 +331,16 @@ function desenhar() {
 
   $("inicio").hidden = !(dados && dados.local);
   $("soVer").hidden = !(dados && !dados.local);
-  const bloqueio = !dados ? "Sem contato com o painel." : dados.bloqueio || (temposValidos(tempos()) ? "" : "Tempos inválidos: inteiros a partir de 1 s, soma de até 900 s.");
+  const semCamera = $("semCamera").checked;
+  const bloqueio = !dados ? "Sem contato com o painel." : dados.bloqueio || (!semCamera && dados.bloqueio_camera) || (temposValidos(tempos()) ? "" : "Tempos inválidos: inteiros a partir de 1 s, soma de até 900 s.");
   $("iniciar").disabled = enviando || !!bloqueio;
   $("bloqueio").textContent = erroInicio || bloqueio;
   if ($("confirma").open && bloqueio) $("confirma").close();
+  desenharCamera();
 }
 
 async function enviar(url, corpo) {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(25000) });
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(url === "/api/iniciar" ? 90000 : 25000) });
   if (!r.ok) throw new Error((await r.json()).erro || r.statusText);
 }
 
@@ -313,18 +358,26 @@ $("iniciar").onclick = () => {
   erroInicio = "";
   $("resumo").textContent = `Tempos das 6 etapas: ${t.join(" · ")} s (total ${t.reduce((a, b) => a + b, 0)} s, mais ligar e desligar o nobreak).`;
   $("ciente").checked = false;
+  $("cienteSemCamera").checked = false;
+  $("linhaSemCamera").hidden = !$("semCamera").checked;
   $("confirmar").disabled = true;
   $("confirma").showModal();
 };
-$("ciente").onchange = () => { $("confirmar").disabled = !$("ciente").checked; };
+const conferirMarcas = () => { $("confirmar").disabled = !($("ciente").checked && (!$("semCamera").checked || $("cienteSemCamera").checked)); };
+$("ciente").onchange = conferirMarcas;
+$("cienteSemCamera").onchange = conferirMarcas;
+$("semCamera").onchange = () => { erroInicio = ""; desenhar(); };
 $("cancelar").onclick = () => $("confirma").close();
 $("confirmar").onclick = async () => {
   $("confirma").close();
   enviando = true;
   desenhar();
-  try { await enviar("/api/iniciar", { confirmo: true, tempos: tempos(), rotulo: $("rotulo").value }); }
+  const semCamera = $("semCamera").checked;
+  try { await enviar("/api/iniciar", { confirmo: true, tempos: tempos(), rotulo: $("rotulo").value,
+                                       sem_camera: semCamera, confirmo_sem_camera: semCamera && $("cienteSemCamera").checked }); }
   catch (e) { erroInicio = "Não iniciado: " + e.message; }
   enviando = false;
+  $("semCamera").checked = false;   // vale para um ensaio so
 };
 
 $("rearmar").onclick = () => {

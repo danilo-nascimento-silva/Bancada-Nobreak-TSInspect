@@ -1,0 +1,21 @@
+{
+  "nome": "painel",
+  "descricao": "Usada nos ensaios iniciados pelo painel da bancada (os tempos vem do painel). Sem criterios: grava e mede, mas nao aprova nem reprova.",
+  "etapas_ms": [
+    5000,
+    10000,
+    40000,
+    40000,
+    20000,
+    10000
+  ],
+  "telemetria_ms": 1000,
+  "camera": {
+    "intervalo_s": 1.0,
+    "pre_roll_s": 10,
+    "pos_roll_s": 30
+  },
+  "limiar_ponto_quente_c": 5.0,
+  "rois": {},
+  "criterios": []
+}

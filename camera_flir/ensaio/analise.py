@@ -5,6 +5,7 @@ Entrada (na pasta do ensaio): frames.csv, frames/*.png, eventos.csv.
 Saida: features.csv e resultado.json.
 
 Baseline = media pixel a pixel dos frames gravados ANTES de TEST_STARTED (pre-roll).
+Etapas = de cada STEP_STARTED ate o evento que a encerra (ver intervalos_etapas).
 Conversao: celsius = raw / 100.0 - 273.15
 """
 import csv
@@ -27,20 +28,38 @@ def _ler_csv(p):
         return list(csv.DictReader(f))
 
 
+# Eventos do firmware que encerram o trecho de uma etapa
+FIM_DE_ETAPA = ("STEP_STARTED", "TEST_PAUSED", "TEST_STOPPING", "TEST_FINISHED", "TEST_ABORTED")
+
+
 def intervalos_etapas(eventos):
-    """[(etapa, t_ini_ms, t_fim_ms)] a partir de TEST_STARTED / STEP_STARTED / TEST_FINISHED|ABORTED."""
-    marcas = [(int(e["etapa"]), int(e["t_ms"])) for e in eventos if e["evento"] in ("TEST_STARTED", "STEP_STARTED")]
-    fim = next((int(e["t_ms"]) for e in eventos if e["evento"] in ("TEST_FINISHED", "TEST_ABORTED")), None)
-    if not marcas or fim is None:
-        raise SemDados("eventos.csv sem TEST_STARTED ou sem fim do ensaio")
-    return [(et, t, marcas[i + 1][1] if i + 1 < len(marcas) else fim) for i, (et, t) in enumerate(marcas)]
+    """[(etapa, t_ini_ms, t_fim_ms)]. Uma etapa vai do STEP_STARTED ao evento seguinte que a
+    encerra: o tempo de ligar e desligar o nobreak e as pausas ficam de fora. Se a etapa
+    recomecou apos uma pausa, vale so a ultima tentativa (como no relatorio do firmware)."""
+    trechos, aberta = {}, None
+    for e in eventos:
+        if e["evento"] not in FIM_DE_ETAPA:
+            continue
+        t = int(e["t_ms"])
+        if aberta:
+            trechos[aberta[0]] = (aberta[1], t)
+            aberta = None
+        if e["evento"] == "STEP_STARTED":
+            aberta = (int(e["etapa"]), t)
+    if not trechos:
+        raise SemDados("eventos.csv sem nenhuma etapa completa")
+    return [(etapa, ini, fim) for etapa, (ini, fim) in sorted(trechos.items())]
 
 
 def calcular_features(pasta, rois=None, limiar=5.0):
     """Lista de dicts (uma linha por ROI x etapa). rois: {nome: [x0,y0,x1,y1]}; padrao = cena inteira."""
     frames = _ler_csv(os.path.join(pasta, "frames.csv"))
-    etapas = intervalos_etapas(_ler_csv(os.path.join(pasta, "eventos.csv")))
-    t_start = etapas[0][1]
+    eventos = _ler_csv(os.path.join(pasta, "eventos.csv"))
+    etapas = intervalos_etapas(eventos)
+    # referencia da placa fria: so o que foi gravado antes de a bancada comecar o ensaio
+    t_start = next((int(e["t_ms"]) for e in eventos if e["evento"] == "TEST_STARTED"), None)
+    if t_start is None:
+        raise SemDados("eventos.csv sem TEST_STARTED")
     rois = rois or {"cena": [0, 0, 640, 480]}
 
     def carregar(f):

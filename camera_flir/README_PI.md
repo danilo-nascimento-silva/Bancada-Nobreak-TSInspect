@@ -1,47 +1,79 @@
-# Bancada térmica de nobreak (Raspberry Pi 5)
+# Câmera térmica da bancada (Raspberry Pi 5)
 
-Container (Ubuntu 22.04 ARM64 + Spinnaker 4.4.0.246 + PySpin) que grava a câmera FLIR A70 e, quando houver,
-fala com o ESP32 da bancada pela UART, tudo sincronizado, com um **gerente de testes web**.
+Container (Ubuntu 22.04 ARM64 + Spinnaker 4.4.0.246 + PySpin) que grava a câmera FLIR A70 e analisa a gravação.
+**Ele não fala com o ESP32.** Quem comanda a bancada é o [painel](../raspberry/README.md#painel-de-operação),
+que manda a câmera gravar e repassa a ela os eventos e as medições do ensaio.
+
+> **Status:** a captura com a câmera real foi testada com o `so_camera`. A integração com o painel foi testada
+> só no computador, com câmera sintética e ESP32 simulado; **ainda não foi testada no Raspberry nem na bancada**.
 
 ## Organização
 
 ```
-pi/                          -> copiado para ~/flir_ensaio no Pi (no PC: Z:\flir_ensaio)
+camera_flir/                 -> no Pi: ~/flir_ensaio
 ├── Dockerfile, docker-compose.yml
 ├── sdk/                     pacotes Spinnaker/PySpin ARM64 (baixados da Teledyne; fora do git)
-├── receitas/                *.json: tempos, câmera, ROIs e critérios de aprovação
+├── receitas/                painel.json: usada nos ensaios do painel; as outras são exemplos
 ├── ensaio/                  biblioteca (roda no container)
-│   ├── config.py  camera.py  esp32.py  registro.py
-│   ├── receita.py           carrega/valida receitas
-│   ├── analise.py           características por ROI/etapa + critérios -> veredito
-│   └── orquestra.py         roteiro do ensaio (pré-roll, START, etapas, pós-roll, análise)
-├── servidor/                gerente de testes web (Flask)
-├── modos/                   linha de comando: so_camera, ensaio_simulado, ensaio_completo
+│   ├── camera.py            captura e validação das imagens
+│   ├── sessao.py            gravação comandada pelo painel
+│   ├── registro.py          eventos.csv, telemetria.csv, metadados.json
+│   ├── receita.py           carrega e valida receitas
+│   └── analise.py           características por região e etapa + critérios -> veredito
+├── servidor/                serviço HTTP (Flask) e página de histórico
+├── modos/so_camera.py       grava sem a bancada (posicionar, focar, definir regiões)
 ├── analise/                 roda no PC: verificar_ensaio.py, extrair_features.py
-└── ensaios/                 gravações (uma pasta por ensaio)
+└── ensaios/                 gravações (uma pasta por ensaio; fora do git)
 ```
 
-O código (`ensaio/`, `modos/`, `servidor/`) e as `receitas/` são montados do host: editar **não exige rebuild**
-(só reiniciar o gerente: `docker compose restart gerente`). Só `Dockerfile`/SDK exigem `docker compose build`.
+O código e as receitas são montados do host: editar **não exige rebuild**, só `docker compose restart gerente`.
 
-## Gerente de testes (web)
+## Serviço de gravação
 
 ```bash
 cd ~/flir_ensaio
-docker compose build            # 1ª vez / quando o Dockerfile mudar (agora inclui Flask)
+docker compose build            # 1ª vez ou quando o Dockerfile mudar
 docker compose up -d gerente    # fica ligado; reinicia sozinho com o Pi
 ```
 
-Abra **http://172.16.10.112:8000** (IP do Pi; porta em `PORTA_WEB`). Na página:
-- escolha a **receita**, a **placa**, o **ESP32** (Simulado / Real) e a **câmera** (Real / Sintética) e clique em *Iniciar*;
-- acompanhe fase, etapa, temperatura da câmera, telemetria e log; *Cancelar* envia `STOP` ao ESP32;
-- o **histórico** lista os ensaios (lidos das pastas); clique num para ver veredito, critérios, características,
-  gráfico de temperatura com as etapas e as imagens (com as ROIs desenhadas).
+| Endereço | Quem acessa | Para quê |
+|---|---|---|
+| `/api/camera/*` | **só o próprio Pi** (localhost) | O painel inicia, alimenta e encerra a gravação |
+| `http://IP_DO_PI:8000` | rede, sem senha | Histórico das gravações: imagens, temperatura e critérios |
 
-Só roda **um ensaio por vez**. A câmera é aberta apenas durante o ensaio, então ela fica livre entre eles
-(o `flir_camera_server` da máquina cepedi continua precisando estar parado). Sem autenticação: só em rede confiável.
+A câmera só fica aberta durante uma gravação, uma de cada vez. Sem contato do painel por **20 s**, o serviço
+encerra a gravação sozinho; há também um limite de 1 h por gravação, inclusive em pausa.
 
-Logs do serviço: `docker compose logs -f gerente`.
+`CAMERA_FALSA=1 docker compose up -d gerente` usa uma câmera sintética, para testar o fluxo sem a FLIR.
+**Não use em um ensaio de verdade:** a imagem é inventada. As gravações ficam com `"camera": "falsa"`.
+
+## O que acontece num ensaio
+
+1. O painel pede a gravação. O serviço abre a câmera, **descarta as 30 primeiras imagens** e só responde com a
+   primeira imagem válida salva. Imagens iniciais podem vir zeradas ou de uma captura anterior.
+2. Grava a **referência da placa fria** (`pre_roll_s`, 10 s) antes de o painel enviar o `START`.
+3. Durante o ensaio, recebe eventos e medições a cada 1 s.
+4. No fim, grava o `pos_roll_s` (30 s) e analisa, se o ensaio completou as etapas.
+
+Imagens com temperatura fora de -40 a 700 °C não são salvas. A regra para falha da câmera está no
+[painel](../raspberry/README.md#câmera-térmica).
+
+## Antes de usar as temperaturas
+
+- **A medição não foi validada.** Emissividade e distância da receita **não são aplicadas na câmera**.
+- Partes metálicas podem aparecer mais quentes ou frias do que são (reflexo e emissividade).
+- A receita `painel.json` **não tem regiões nem critérios**: o resultado é `sem_criterios` (nem aprovado, nem
+  reprovado). Os limites de `completo.json` são só exemplos.
+- Defina as regiões só depois de ajustar foco e posição; se um deles mudar, refaça.
+
+## Gravar sem a bancada
+
+```bash
+cd ~/flir_ensaio
+docker compose run --rm ensaio python3.10 -m modos.so_camera --duracao 60
+```
+
+Acrescente `--sem-camera` para a câmera sintética. Não rode durante uma gravação do painel.
 
 ## Receitas (receitas/<nome>.json)
 
@@ -60,7 +92,7 @@ Logs do serviço: `docker compose logs -f gerente`.
 }
 ```
 
-- `etapas_ms`: 6 etapas, como o firmware. Etapas: 0 baseline, 1 rede s/ carga, 2 rede c/ carga, 3 bateria c/ carga,
+- `etapas_ms`: 6 etapas, como o firmware (nos ensaios do painel, valem os tempos escolhidos nele). Etapas: 0 baseline, 1 rede s/ carga, 2 rede c/ carga, 3 bateria c/ carga,
   4 rede restaurada c/ carga, 5 rede s/ carga final.
 - `rois`: `[x0, y0, x1, y1]` em pixels (imagem 640×480). Sem ROIs (ou `"cena"`) = imagem inteira.
 - Métricas dos critérios (`max` e/ou `min`; `etapa` = 0..5 ou `"todas"`):
@@ -75,35 +107,23 @@ Logs do serviço: `docker compose logs -f gerente`.
 | `area_quente_px` | pixels que aquecem mais que `limiar_ponto_quente_c` acima da baseline (último frame da etapa) |
 
 Veredito: `aprovado` (todos os critérios ok), `reprovado`, `sem_criterios`, `nao_concluido` (cancelado/abortado),
-`sem_dados` (sem frames antes do START). **Os valores de `completo.json` são exemplos**: ajuste ROIs e limites à placa.
+`sem_dados` (sem referência ou sem etapa completa), `erro_camera` e `erro_analise`. **Os valores de `completo.json` são exemplos**: ajuste ROIs e limites à placa.
 Para definir ROIs, grave com `so_camera` e abra a imagem no histórico (as ROIs aparecem desenhadas após um ensaio).
 
-## Linha de comando (sem a página)
-
-```bash
-# só a câmera (posicionar a câmera, definir ROIs)
-docker compose run --rm ensaio python3.10 -m modos.so_camera --duracao 60
-
-# ensaio com ESP32 SIMULADO, câmera real
-docker compose run --rm ensaio python3.10 -m modos.ensaio_simulado --receita rapido --placa P07
-
-# ensaio REAL (câmera + ESP32 pela UART)
-docker compose run --rm ensaio python3.10 -m modos.ensaio_completo --receita completo --placa P07
-```
-Acrescente `--sem-camera` ao simulado para usar câmera sintética. Ctrl+C num ensaio real envia `STOP` ao ESP32.
-
-## O que sai (ensaios/<receita>_<placa>_<data-hora>/)
+## O que sai (ensaios/ensaio_<placa>_<data-hora>/)
 
 | Arquivo | Conteúdo |
 |---|---|
 | `frames/frame_<n>_<t_ms>.png` | PNG 16 bits, valores brutos. `celsius = raw / 100 − 273,15` |
 | `frames.csv` | n, arquivo, t_ms, tmin/tmedia/tmax (°C) |
-| `eventos.csv` | `START_ENVIADO`, `TEST_STARTED`, `STEP_STARTED`, `TEST_FINISHED`/`TEST_ABORTED` |
+| `eventos.csv` | eventos do firmware (`TEST_STARTED`, `STEP_STARTED`, `TEST_PAUSED`...) |
 | `telemetria.csv` | estado, etapa, relés, Vin/Vout/Vbat |
-| `features.csv`, `resultado.json` | características por ROI/etapa e avaliação dos critérios |
-| `metadados.json` | receita usada, placa, parâmetros, resultado, veredito, frames salvos/incompletos |
+| `features.csv`, `resultado.json` | características por região e etapa, e os critérios (só em ensaio completo) |
+| `metadados.json` | receita, placa, resultado, veredito, imagens salvas, incompletas e descartadas |
 
-`t_ms` é o relógio da gravação (o mesmo em todos os CSVs); as etapas vão de 0 a 5 como no firmware.
+`t_ms` é o relógio da gravação, o mesmo em todos os CSVs. A referência da placa fria são as imagens anteriores ao
+`TEST_STARTED`. Cada etapa vai do `STEP_STARTED` ao evento que a encerra: ligar e desligar o nobreak e as pausas
+ficam de fora e, numa etapa recomeçada, vale a última tentativa.
 
 ## Análise no PC
 
@@ -113,19 +133,22 @@ python verificar_ensaio.py Z:\flir_ensaio\ensaios\<pasta> --png preview.png
 python extrair_features.py Z:\flir_ensaio\ensaios\<pasta> --rois rois.json
 ```
 
-## Preparação do Pi (uma vez)
+## Rede da câmera
+
+A câmera é ligada à `eth0` do Pi por um switch e usa endereço automático (`169.254.x.x`). O Pi precisa de um endereço
+na mesma faixa na `eth0`; sem endereço IPv4, o SDK nem procura a câmera. Para uma conexão que vale até reiniciar:
 
 ```bash
-# rede da câmera (não persiste após reiniciar)
-sudo sysctl -w net.core.rmem_max=33554432 net.core.rmem_default=33554432 net.core.netdev_max_backlog=10000
-sudo sysctl -w net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.eth0.rp_filter=0
-# UART do ESP32: raspi-config -> Interface Options -> Serial Port: login shell = NÃO, hardware serial = SIM
-ls -l /dev/serial0
+sudo nmcli connection add save no type ethernet ifname eth0 con-name flir-temp \
+  ipv4.method link-local ipv4.never-default yes ipv6.method disabled
+sudo nmcli connection up flir-temp
 ```
+
+Num teste curto, a captura funcionou sem outros ajustes. Se houver muitas imagens incompletas, veja abaixo.
 
 ## Se algo falhar
 
-- "Nenhuma câmera FLIR encontrada": rede/RPF, câmera em outra sub-rede, ou outro cliente com ela (erro `-1005`).
+- "Nenhuma câmera FLIR encontrada": endereço da `eth0` (acima), câmera desligada ou outro programa usando a câmera
+  (erro `-1005`).
 - Muitos frames incompletos: jumbo frames (`sudo ip link set eth0 mtu 9000`) ou `FLIR_PACKET_SIZE=1400`.
-- `could not open port /dev/serial0`: serial desabilitada ou ESP32 não ligado (use ESP32 "Simulado").
-- Porta 8000 ocupada: defina `PORTA_WEB=8080` ao subir (`PORTA_WEB=8080 docker compose up -d gerente`).
+- Porta 8000 ocupada: defina `PORTA_WEB` ao subir e informe ao painel com `--camera http://127.0.0.1:PORTA`.
