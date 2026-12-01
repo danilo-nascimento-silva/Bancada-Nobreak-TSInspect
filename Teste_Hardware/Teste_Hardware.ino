@@ -19,6 +19,7 @@
 #define RELE_CARGA   26      // IN2
 #define RELE_BOTAO   32      // IN3: contato NA no lugar do botao do nobreak
 #define RELE_BATERIA 33      // IN4: tensao DC da bateria do nobreak
+#define RELE_CARREGADOR 4    // modulo novo, IN1: fonte 13,5 V -> diodo -> bateria
 #define RELE_ON      LOW     // modulo aciona em LOW
 #define RELE_OFF     HIGH
 
@@ -46,6 +47,20 @@
 #define FITA_EMERG_MS    150
 #define FALHA_MIN_MS     2000     // falha de sensor precisa durar isso para virar erro
 #define RETORNO_PZEM_MS  5000     // tempo para o PZEM voltar depois que o rele fecha (medido: ~3 s)
+
+// Carregamento da bateria pela fonte (so fora de ensaio). Corrente de carga e negativa.
+#define CARGA_V_CHEIA      12.8   // tensao minima para considerar carregada (fonte 13,5 V menos o diodo)
+#define CARGA_I_FIM        0.15   // corrente de carga abaixo disso = bateria nao consome mais
+#define CARGA_V_VARIACAO   0.05   // variacao maxima da tensao na janela
+#define CARGA_ESTAVEL_MS   300000 // tensao e corrente estaveis por 5 min -> corta
+#define CARGA_V_RELIGAR    12.6   // abaixo disso por 1 min, volta a carregar
+#define CARGA_RELIGAR_MS   60000
+#define CARGA_I_MAX        1.5    // protecao: corrente de carga maxima
+#define CARGA_V_MAX        14.6   // protecao: tensao maxima
+#define CARGA_V_MIN        10.0   // protecao: abaixo disso a tensao nao esta sendo medida (VBUS?)
+#define CARGA_FALHA_MS     2000   // protecao precisa durar isso
+#define CARGA_TEMPO_MAX_MS (8UL * 3600000UL)
+#define ASSENTAR_MS        30000  // espera apos cortar o carregador, antes do ensaio
 
 #define PZEM_RX      19
 #define PZEM_TX      18
@@ -99,8 +114,9 @@ struct Estat {
   float soma, mn, mx;
 };
 enum FimFita { FIM_NENHUM, FIM_OK, FIM_ERRO };
-enum Estado { MENU, TEMPOS, CONFIRMA, LIGANDO, RODANDO, DESLIGANDO, MANUAL, PAUSADO, EMERGENCIA };
+enum Estado { MENU, TEMPOS, CONFIRMA, AGUARDANDO, LIGANDO, RODANDO, DESLIGANDO, MANUAL, PAUSADO, EMERGENCIA };
 enum Evento { EV_NORMAL, EV_PAUSA, EV_RETOMADA, EV_EMERGENCIA };
+enum Carregador { CR_PENDENTE, CR_CARREGANDO, CR_CHEIA, CR_FALHA };
 
 // ---------- Variaveis ----------
 PZEM004Tv30 pzemEnt, pzemSai;
@@ -141,6 +157,12 @@ bool leituraContinua = false;
 uint32_t ultimaContinua = 0;
 uint32_t ultimoSensor = 0;
 int vezSensor = 0;
+Carregador estadoCarregador = CR_PENDENTE;   // carrega ao ligar o ESP32
+bool releCarregador = false, cortouCarregador = false;
+uint32_t inicioCarregador = 0, fimCarregador = 0;
+bool janelaEstavel = false, problemaCarga = false, tensaoBaixa = false;
+uint32_t inicioEstavel = 0, inicioProblema = 0, inicioBaixa = 0;
+float vMinJanela = 0, vMaxJanela = 0;
 char linha[100];
 int nLinha = 0;
 uint32_t ultimoChar = 0;
@@ -169,6 +191,20 @@ void setCarga(bool on) {
 void setBateria(bool on) {
   releBateria = on;
   digitalWrite(RELE_BATERIA, on ? RELE_ON : RELE_OFF);
+}
+
+void setCarregador(bool on) {
+  if (on && !releCarregador) {
+    inicioCarregador = millis();
+    janelaEstavel = false;
+    problemaCarga = false;
+  }
+  if (!on && releCarregador) {
+    fimCarregador = millis();
+    cortouCarregador = true;
+  }
+  releCarregador = on;
+  digitalWrite(RELE_CARREGADOR, on ? RELE_ON : RELE_OFF);
 }
 
 // Confirma o nivel por FILTRO_MS, para ignorar ruido dos reles
@@ -242,7 +278,7 @@ void atualizarFita() {
 
   if (estado == EMERGENCIA) mostrarFita((millis() / FITA_EMERG_MS) % 2 == 0 ? VERMELHO : APAGADO);
   else if (estado == PAUSADO) mostrarFita(aceso ? AMARELO : APAGADO);
-  else if (estado == LIGANDO || estado == RODANDO || estado == DESLIGANDO) {
+  else if (estado == AGUARDANDO || estado == LIGANDO || estado == RODANDO || estado == DESLIGANDO) {
     verificarErros();
     if (erroEnsaio) mostrarFita(aceso ? VERMELHO : APAGADO);
     else mostrarFita(AZUL);
@@ -344,7 +380,8 @@ void imprimirAC(const char* nome, const LeituraAC &d) {
 }
 
 void imprimirMedidas() {
-  Serial.printf("rede=%s carga=%s bateria=%s", releRede ? "ON" : "OFF", releCarga ? "ON" : "OFF", releBateria ? "ON" : "OFF");
+  Serial.printf("rede=%s carga=%s bateria=%s carregador=%s", releRede ? "ON" : "OFF", releCarga ? "ON" : "OFF",
+                releBateria ? "ON" : "OFF", releCarregador ? "ON" : "OFF");
   imprimirAC("ENT", ent);
   imprimirAC("SAI", sai);
   if (bat.ok) Serial.printf(" | BAT %.3fV %.3fA %.1fW (%s)%s", bat.v, bat.a, bat.w,
@@ -362,13 +399,15 @@ void menu() {
   Serial.println("4 - Modo manual");
   Serial.println("5 - Imprimir CSV do ultimo ensaio");
   Serial.println("6 - Procurar enderecos dos PZEM");
+  const char* nomeCarga[] = {"aguardando", "carregando", "carregada", "FALHA (ver aviso)"};
+  Serial.printf("Carga da bateria: %s\n", nomeCarga[estadoCarregador]);
   Serial.println("Escolha:");
 }
 
 void menuManual() {
   Serial.println("\n--- MODO MANUAL ---");
   Serial.println("r - liga/desliga REDE     c - liga/desliga CARGA");
-  Serial.println("d - liga/desliga BATERIA (DC)");
+  Serial.println("d - liga/desliga BATERIA (DC)  g - liga/desliga CARREGADOR");
   Serial.println("b - pulsa o botao do nobreak  f - testa as cores da fita");
   Serial.println("l - ler sensores          t - leitura continua (1 s)");
   Serial.println("s - desliga os reles      m - desliga e volta ao menu");
@@ -492,6 +531,77 @@ void ligarNobreak() {
   Serial.println("Bateria e rede ON. Ligando o nobreak... Digite 's' para parar.");
 }
 
+// ---------- Carregamento da bateria ----------
+void falhaCarregador(const char* motivo) {
+  setCarregador(false);
+  estadoCarregador = CR_FALHA;
+  Serial.printf("[CARGA] FALHA: %s. Carregador desligado; tenta de novo apos o proximo ensaio ('g' no manual).\n", motivo);
+}
+
+void atualizarCarregador() {
+  uint32_t agora = millis();
+
+  // Protecoes: valem no automatico e no manual
+  if (releCarregador) {
+    const char* motivo = NULL;
+    if (!bat.ok) motivo = "INA226 sem resposta";
+    else if (bat.overflow) motivo = "overflow na corrente da bateria";
+    else if (-bat.a > CARGA_I_MAX) motivo = "corrente de carga acima do limite";
+    else if (bat.v > CARGA_V_MAX) motivo = "tensao acima do limite";
+    else if (bat.v < CARGA_V_MIN) motivo = "tensao muito baixa (bateria ou VBUS desligados?)";
+    if (!motivo) problemaCarga = false;
+    else if (!problemaCarga) { problemaCarga = true; inicioProblema = agora; }
+    else if (agora - inicioProblema >= CARGA_FALHA_MS) { falhaCarregador(motivo); return; }
+    if (agora - inicioCarregador >= CARGA_TEMPO_MAX_MS) { falhaCarregador("mais de 8 h sem estabilizar"); return; }
+  }
+
+  if (estado == MANUAL) return;   // no manual so o comando 'g' liga
+  bool livre = estado == MENU || estado == TEMPOS || estado == CONFIRMA;
+  if (!livre) {
+    if (releCarregador) setCarregador(false);
+    if (estadoCarregador == CR_CARREGANDO) estadoCarregador = CR_PENDENTE;
+    return;
+  }
+
+  if (estadoCarregador == CR_PENDENTE) {
+    if (!bat.ok || bat.overflow) return;
+    setCarregador(true);
+    estadoCarregador = CR_CARREGANDO;
+    Serial.printf("[CARGA] Carregando a bateria (%.2f V).\n", bat.v);
+  }
+  else if (estadoCarregador == CR_CARREGANDO) {
+    // Carregada: tensao alta e estavel, sem a bateria consumir, por 5 min
+    if (bat.ok && -bat.a < CARGA_I_FIM && bat.v >= CARGA_V_CHEIA) {
+      if (!janelaEstavel) {
+        janelaEstavel = true;
+        inicioEstavel = agora;
+        vMinJanela = vMaxJanela = bat.v;
+      } else {
+        vMinJanela = min(vMinJanela, bat.v);
+        vMaxJanela = max(vMaxJanela, bat.v);
+        if (vMaxJanela - vMinJanela > CARGA_V_VARIACAO) {
+          inicioEstavel = agora;   // ainda variando: recomeca a contar
+          vMinJanela = vMaxJanela = bat.v;
+        } else if (agora - inicioEstavel >= CARGA_ESTAVEL_MS) {
+          setCarregador(false);
+          estadoCarregador = CR_CHEIA;
+          tensaoBaixa = false;
+          Serial.printf("[CARGA] Bateria carregada (%.2f V, %.3f A). Carregador desligado.\n", bat.v, bat.a);
+        }
+      }
+    } else janelaEstavel = false;
+  }
+  else if (estadoCarregador == CR_CHEIA) {
+    if (bat.ok && bat.v < CARGA_V_RELIGAR) {
+      if (!tensaoBaixa) { tensaoBaixa = true; inicioBaixa = agora; }
+      else if (agora - inicioBaixa >= CARGA_RELIGAR_MS) {
+        estadoCarregador = CR_PENDENTE;
+        Serial.printf("[CARGA] Tensao abaixo de %.1f V: vai recarregar.\n", CARGA_V_RELIGAR);
+      }
+    } else tensaoBaixa = false;
+  }
+}
+
 void iniciarEnsaio() {
   if (!portaFechada()) {
     Serial.println("[BLOQUEADO] Feche a porta para iniciar.");
@@ -508,6 +618,22 @@ void iniciarEnsaio() {
   etapasIniciadas = false;
   houveEmergencia = false;
   nPausas = 0;
+  setCarregador(false);
+  if (estadoCarregador == CR_CARREGANDO) estadoCarregador = CR_PENDENTE;
+  if (cortouCarregador && millis() - fimCarregador < ASSENTAR_MS) {
+    estado = AGUARDANDO;
+    Serial.printf("Carregador desligado. Aguardando ate %d s para a tensao da bateria assentar ('s' cancela)...\n",
+                  ASSENTAR_MS / 1000);
+  } else ligarNobreak();
+}
+
+void atualizarAguardando() {
+  if (estado != AGUARDANDO || millis() - fimCarregador < ASSENTAR_MS) return;
+  if (!portaFechada()) {
+    Serial.println("[BLOQUEADO] Porta aberta: ensaio cancelado.");
+    menu();
+    return;
+  }
   ligarNobreak();
 }
 
@@ -543,6 +669,7 @@ void atualizarLigando() {
 
 void finalizar(bool cancelado) {
   desligarTudo();   // corta tambem a bateria
+  estadoCarregador = CR_PENDENTE;   // recarrega depois de todo ensaio
   if (erroEnsaio) fimFita = FIM_ERRO;
   else if (ensaioCompleto && !cancelado) fimFita = FIM_OK;
   else fimFita = FIM_NENHUM;
@@ -612,7 +739,9 @@ bool ensaioAtivo() {
 
 void entrarEmergencia() {
   desligarTudo();
+  setCarregador(false);
   bool ativo = ensaioAtivo();
+  if (ativo || estadoCarregador == CR_CARREGANDO) estadoCarregador = CR_PENDENTE;
   if (ativo) {
     houveEmergencia = true;
     ensaioCompleto = false;
@@ -742,7 +871,14 @@ void processarLinha(const char* txt) {
       estado = TEMPOS;
       Serial.println("Envie os 6 tempos em segundos, separados por espaco (ex.: 5 10 40 40 20 10):");
     }
-    else if (c == '4') { estado = MANUAL; leituraContinua = false; testeFita = 0; menuManual(); }
+    else if (c == '4') {
+      estado = MANUAL;
+      setCarregador(false);
+      if (estadoCarregador == CR_CARREGANDO) estadoCarregador = CR_PENDENTE;
+      leituraContinua = false;
+      testeFita = 0;
+      menuManual();
+    }
     else if (c == '5') { imprimirCSV(); menu(); }
     else if (c == '6') { procurarPzem(); menu(); }
     else menu();
@@ -757,6 +893,7 @@ void processarLinha(const char* txt) {
     else if (c == '5') imprimirCSV();
     else Serial.println("Em emergencia: solte o botao e digite 'r' para rearmar.");
   }
+  else if (estado == AGUARDANDO) Serial.println("Aguardando a bateria assentar: 's' cancela.");
   else if (estado == PAUSADO) {
     if (c == 'c') continuarEnsaio();
     else Serial.println("Pausado: feche a porta e digite 'c', ou 's' para encerrar.");
@@ -767,6 +904,11 @@ void processarLinha(const char* txt) {
     else if (c == 'r') { setRede(!releRede); Serial.printf("REDE %s\n", releRede ? "ON" : "OFF"); }
     else if (c == 'c') { setCarga(!releCarga); Serial.printf("CARGA %s\n", releCarga ? "ON" : "OFF"); }
     else if (c == 'b') pulsarBotao();
+    else if (c == 'g') {
+      if (!releCarregador && estadoCarregador == CR_FALHA) estadoCarregador = CR_PENDENTE;
+      setCarregador(!releCarregador);
+      Serial.printf("CARREGADOR %s\n", releCarregador ? "ON" : "OFF");
+    }
     else if (c == 'f') {
       const char* nome[] = {"BRANCO", "VERMELHO", "VERDE", "AZUL"};
       testeFita = (testeFita + 1) % 4;
@@ -774,7 +916,7 @@ void processarLinha(const char* txt) {
     }
     else if (c == 'l') imprimirMedidas();
     else if (c == 't') { leituraContinua = !leituraContinua; Serial.printf("Leitura continua %s\n", leituraContinua ? "ON" : "OFF"); }
-    else if (c == 'm') { desligarTudo(); Serial.println("Reles OFF."); menu(); }
+    else if (c == 'm') { desligarTudo(); setCarregador(false); Serial.println("Reles OFF."); menu(); }
     else menuManual();
   }
 }
@@ -801,6 +943,7 @@ void receberSerial() {
       else {
         fimFita = FIM_NENHUM;
         desligarTudo();
+        if (estado == MANUAL) setCarregador(false);
         Serial.println("Reles OFF.");
         if (estado != MANUAL) menu();
       }
@@ -832,6 +975,7 @@ void setup() {
   iniciarRele(RELE_CARGA);
   iniciarRele(RELE_BOTAO);
   iniciarRele(RELE_BATERIA);
+  iniciarRele(RELE_CARREGADOR);
   pinMode(EMERG_PINO, INPUT_PULLDOWN);
   pinMode(PORTA_PINO, INPUT_PULLDOWN);
   desligarTudo();
@@ -862,10 +1006,12 @@ void loop() {
   verificarSeguranca();
   receberSerial();
   atualizarBotao();
+  atualizarAguardando();
   atualizarLigando();
   atualizarEnsaio();
   atualizarDesligando();
   atualizarSensores();
+  atualizarCarregador();
   atualizarFita();
 
   if (estado == MANUAL && leituraContinua && millis() - ultimaContinua >= 1000) {

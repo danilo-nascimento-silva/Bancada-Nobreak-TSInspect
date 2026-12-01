@@ -11,6 +11,7 @@ Bancada de teste de nobreak. Placa: **ESP32 DevKit V1 (ESP32-WROOM-32)**, lógic
 | 32 | Saída | Módulo de relés, IN3 | **Botão liga/desliga** do nobreak (pulso de 3 s) | Ativo em LOW |
 | 33 | Saída | Módulo de relés, IN4 | Relé da **bateria** (DC) | Ativo em LOW |
 | 23 | Entrada | Contato auxiliar NA do botão de emergência | HIGH = emergência | 3,3 V, pull-down de 10 kΩ |
+| 4 | Saída | Módulo de relés novo, IN1 | Relé do **carregador** da bateria | Ativo em LOW |
 | 13 | Entrada | Sensor da porta | HIGH = fechada, LOW = aberta | 3,3 V, pull-down de 10 kΩ |
 | 19 | Entrada (RX) | **TX** dos dois PZEM | Recebe dados dos medidores | UART2, 9600 8N1 |
 | 18 | Saída (TX) | **RX** dos dois PZEM | Envia comandos aos medidores | UART2, 9600 8N1 |
@@ -35,6 +36,7 @@ Bancada de teste de nobreak. Placa: **ESP32 DevKit V1 (ESP32-WROOM-32)**, lógic
 | IN2 | Em série com a carga | Aberto: carga desligada |
 | IN3 | Nos dois fios do antigo botão do nobreak (contato seco) | Aberto: botão solto |
 | IN4 | Em série com o positivo da bateria, com fusível | Aberto: bateria desconectada |
+| Carregador (GPIO 4) | Fonte de 13,5 V → relé → diodo → fusível → ponto entre o shunt e o IN4 | Aberto: sem carga |
 
 ## Emergência e porta
 
@@ -45,6 +47,24 @@ Cada entrada: contato entre **3,3 V** (nunca 5 V ou 12 V) e o GPIO, com pull-dow
 - **Proteção por hardware:** recomenda-se que a emergência e a porta também cortem rede e bateria diretamente, sem depender do ESP32. Os contatos dos relés podem colar e a rede continua presente antes deles.
 - **Relé IN4:** deve ser próprio para **corrente contínua** e suportar a corrente de descarga (até cerca de 20 A com 200 W na saída) e o pico ao conectar a placa. Relés comuns de 10 A podem não servir.
 - **Capacitores:** a placa pode continuar carregada depois do corte.
+
+## Carregador da bateria
+
+Fora dos ensaios, a fonte (ajustada para 13,5 V) carrega a bateria por um relé no GPIO 4. O firmware corta a carga quando a bateria estabiliza e sempre que um ensaio começa.
+
+```
+Bateria + ── shunt ──┬── IN4 ── placa do nobreak
+                     ├── VBUS do INA226
+Fonte 13,5 V ── relé ── diodo ── fusível ──┘
+```
+
+- **Ponto de ligação:** entre o shunt e o IN4. Assim a corrente de carga passa pelo shunt (aparece negativa) e chega à bateria com o IN4 aberto.
+- **VBUS do INA226:** no mesmo ponto, **antes do IN4**. Se ficar do lado da placa, a tensão lida é zero com o IN4 aberto, e o firmware acusa falha.
+- **Diodo:** impede a bateria de alimentar a fonte. Deve suportar a corrente de carga com folga e, se aquecer, ter dissipador. Um Schottky reduz a queda (cerca de 0,4 V, contra 0,7 V do comum).
+- **Sem limite de corrente:** a fonte vai direto à bateria. Uma bateria descarregada pode puxar vários ampères. O firmware corta acima de 1,5 A após 2 s, mas não limita a corrente. Recomenda-se um resistor de potência em série (por exemplo, 1 Ω / 10 W) ou um módulo com limite de corrente.
+- **Fusível:** perto da bateria, dimensionado para a corrente de carga.
+- **Outros circuitos na fonte:** com 13,5 V, confirme que a fita e as demais cargas de 12 V aceitam essa tensão.
+- **Relé:** próprio para corrente contínua na corrente de carga.
 
 ## Conector da fita de LED (3 vias)
 
@@ -104,6 +124,7 @@ O contato seco do relé IN3 já separa o botão do ESP32, desde que nenhum outro
 
 - Isolação entre o negativo da bateria e a rede (seção acima).
 - Corrente nominal dos contatos dos relés, considerando o pico de partida do nobreak. No IN4, confirme também a capacidade em corrente contínua.
+- Corrente de pico da carga com a bateria descarregada, para escolher o diodo, o fusível e o resistor.
 - Tipo de contato do sensor da porta (o firmware supõe fechado com a porta fechada).
 - Capacidade da fonte de 5 V e do step-down de 3,3 V.
 - Quantidade de CIs da fita e corrente medida no branco. Confirme também que a soma das cargas cabe na fonte de 12 V.

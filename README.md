@@ -1,8 +1,8 @@
 # Bancada de Teste de Nobreak
 
-Firmware para ESP32 que testa o hardware de uma bancada de ensaio de nobreak. Ele aciona a rede, a carga, a bateria e o botão do nobreak, monitora a emergência e a porta, e mede entrada, saída e bateria. Toda a operação é feita pelo Monitor Serial.
+Firmware para ESP32 que testa o hardware de uma bancada de ensaio de nobreak. Ele aciona a rede, a carga, a bateria e o botão do nobreak, monitora a emergência e a porta, carrega a bateria entre os ensaios e mede entrada, saída e bateria. Toda a operação é feita pelo Monitor Serial.
 
-> **Status:** ensaio e fita de LED testados em bancada. Emergência, porta e relé da bateria foram compilados, mas **ainda não testados no hardware**. Os valores medidos não são aprovados nem reprovados automaticamente.
+> **Status:** ensaio e fita de LED testados em bancada. Emergência, porta, relé da bateria e carregador foram compilados, mas **ainda não testados no hardware**. Os valores medidos não são aprovados nem reprovados automaticamente.
 
 ## ⚠️ Segurança
 
@@ -27,6 +27,7 @@ Firmware para ESP32 que testa o hardware de uma bancada de ensaio de nobreak. El
 | Relé IN4: tensão da bateria (DC) | GPIO 33 |
 | Botão de emergência (contato auxiliar NA; HIGH = acionado) | GPIO 23 |
 | Sensor da porta (HIGH = fechada) | GPIO 13 |
+| Relé do carregador da bateria (módulo novo, IN1) | GPIO 4 |
 | ESP32 RX / TX dos PZEM | GPIO 19 / 18 |
 | PZEM de entrada / saída | `0x06` / `0x07` |
 | INA226 SDA / SCL | GPIO 21 / 22 |
@@ -75,13 +76,14 @@ Serve para testar cada item separadamente. Digite `4` no menu para entrar.
 | `c` | Liga ou desliga a **carga** |
 | `d` | Liga ou desliga a **bateria** |
 | `b` | Pressiona o **botão do nobreak** por 3 s |
+| `g` | Liga ou desliga o **carregador** da bateria |
 | `f` | Testa a fita: vermelho, verde, azul e branco |
 | `l` | Lê os sensores uma vez |
 | `t` | Liga ou desliga a leitura contínua (a cada 1 s) |
-| `s` | Abre todos os relés, inclusive o da bateria, sem sair do modo manual |
+| `s` | Abre todos os relés, inclusive bateria e carregador, sem sair do modo manual |
 | `m` | Abre todos os relés e volta ao menu |
 
-Os comandos `r`, `c`, `d` e `t` alternam: o primeiro envio liga e o segundo desliga. O comando `b` não verifica se o nobreak já está ligado.
+No modo manual, o carregador só liga com `g`, mas as proteções da carga continuam valendo. Os comandos `r`, `c`, `d`, `g` e `t` alternam: o primeiro envio liga e o segundo desliga. O comando `b` não verifica se o nobreak já está ligado.
 
 **Exemplo: ligar, testar na bateria e desligar o nobreak**
 
@@ -103,7 +105,7 @@ Os comandos `r`, `c`, `d` e `t` alternam: o primeiro envio liga e o segundo desl
 
 1. Escolha `1`, `2` ou `3`. Na opção `3`, envie seis tempos inteiros em segundos, por exemplo `5 10 40 40 20 10` (mínimo de 1 s por etapa, 900 s no total).
 2. Confira os tempos e envie `i` para iniciar. Qualquer outra tecla cancela, e `s` também volta ao menu.
-3. Com a porta fechada, o ESP32 liga a bateria e a rede, espera 5 s e, se a saída estiver sem tensão, pressiona o botão do nobreak por 3 s. As etapas começam quando a saída aparece ou, com um aviso, após 10 s.
+3. Com a porta fechada, o ESP32 desliga o carregador e, se ele estava ligado há menos de 30 s, espera esse tempo para a tensão da bateria assentar. Depois liga a bateria e a rede, espera 5 s e, se a saída estiver sem tensão, pressiona o botão do nobreak por 3 s. As etapas começam quando a saída aparece ou, com um aviso, após 10 s.
 4. São executadas as seis etapas:
 
 | Etapa | Descrição | Rede | Carga | Padrão | Rápido |
@@ -120,6 +122,22 @@ Os comandos `r`, `c`, `d` e `t` alternam: o primeiro envio liga e o segundo desl
 Enviar `s` durante o ensaio abre rede e carga na hora e inicia o desligamento do nobreak. Um segundo `s` cancela o pulso e corta a bateria.
 
 Se um sensor parar de responder, o programa avisa e o ensaio continua.
+
+### Carga da bateria
+
+Fora dos ensaios, a fonte de 13,5 V carrega a bateria pelo relé do GPIO 4. O menu mostra a situação: `aguardando`, `carregando`, `carregada` ou `FALHA`. O Serial avisa ao começar, ao terminar e em caso de falha.
+
+| Situação | O que acontece |
+|---|---|
+| ESP32 ligado ou fim de qualquer ensaio | Começa a carregar |
+| Tensão ≥ 12,8 V, variando menos de 0,05 V e corrente de carga < 0,15 A por 5 min | Bateria carregada: corta |
+| Carregada e tensão < 12,6 V por 1 min | Volta a carregar |
+| Início de ensaio, modo manual ou emergência | Corta |
+| Porta aberta | Continua carregando |
+
+Proteções, com 2 s de tolerância: corrente de carga acima de 1,5 A, tensão acima de 14,6 V ou abaixo de 10 V, INA226 sem resposta ou em overflow. Também há um limite de 8 h. Em falha, o carregador só volta depois do próximo ensaio ou com `g` no manual. Os limites ficam no início do firmware (`CARGA_*`).
+
+Os 12,8 V consideram a queda do diodo. Com a fonte em 13,5 V, a bateria fica em cerca de 12,8 a 13,1 V: a tensão se mantém estável, mas a carga não chega a 100 %.
 
 ### Emergência e porta
 
