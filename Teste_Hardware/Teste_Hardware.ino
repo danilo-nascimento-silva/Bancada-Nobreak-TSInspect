@@ -1,9 +1,10 @@
 /*
  * Teste de hardware - bancada de nobreak (ESP32 DevKit V1)
- * Operacao pelo Monitor Serial USB, 115200 baud. Os dados do ensaio tambem
- * sao enviados ao Raspberry pela Serial1 (so envio): ver ProtocoloUart.ino.
+ * Operacao pelo Monitor Serial USB, 115200 baud. Pela Serial1, o Raspberry
+ * recebe os dados e pode configurar, iniciar e parar o ensaio. Retomar apos a
+ * pausa e rearmar a emergencia so pelo Monitor Serial: ver ProtocoloUart.ino.
  *
- * Bibliotecas: PZEM004Tv30, INA226_WE e Adafruit_NeoPixel
+ * Bibliotecas: PZEM004Tv30, INA226_WE, Adafruit_NeoPixel e ArduinoJson
  * Comandos: ver menu. 's' para o ensaio e desliga todos os reles.
  *
  * ATENCAO: desligar os reles NAO garante a saida desenergizada: o nobreak
@@ -13,6 +14,7 @@
 #include <INA226_WE.h>
 #include <PZEM004Tv30.h>
 #include <Adafruit_NeoPixel.h>
+#include <ArduinoJson.h>
 #include <math.h>
 
 // ---------- Pinos e enderecos ----------
@@ -133,6 +135,7 @@ int nPausas = 0;
 bool portaAbertaAntes = false;
 uint32_t inicioRede = 0, inicioCarga = 0;   // quando cada rele fechou
 bool botaoPressionado = false;
+bool controleRemoto = false;   // ensaio iniciado pelo Raspberry: exige mensagens dele
 uint32_t inicioBotao = 0, fimBotao = 0;
 uint32_t inicioFase = 0;       // fases LIGANDO e DESLIGANDO
 bool pulsou = false;
@@ -510,6 +513,7 @@ void iniciarEnsaio() {
   etapasIniciadas = false;
   houveEmergencia = false;
   nPausas = 0;
+  controleRemoto = false;
   reiniciarTelemetria();
   ligarNobreak();
   enviarEvento("TEST_STARTED");
@@ -695,6 +699,28 @@ void continuarEnsaio() {
 }
 
 // ---------- Comandos ----------
+// Para o que estiver em andamento: comando 's' e STOP do Raspberry
+void parar() {
+  if (estado == RODANDO || estado == LIGANDO) encerrarEnsaio(false);
+  else if (estado == DESLIGANDO) {
+    Serial.println("[ATENCAO] Desligamento pelo botao cancelado: cortando a bateria.");
+    finalizar(true);
+  }
+  else if (estado == PAUSADO) {
+    duracaoTeste = etapasIniciadas ? millis() - inicioTeste : 0;
+    ensaioCompleto = false;
+    Serial.println("ENSAIO INTERROMPIDO durante a pausa.");
+    finalizar(true);
+  }
+  else if (estado == EMERGENCIA) desligarTudo();
+  else {
+    fimFita = FIM_NENHUM;
+    desligarTudo();
+    Serial.println("Reles OFF.");
+    if (estado != MANUAL) menu();
+  }
+}
+
 void pedirConfirmacao() {
   uint32_t total = 0;
   Serial.print("Tempos (s):");
@@ -801,24 +827,7 @@ void receberSerial() {
     // 's' age na hora, sem esperar o fim da linha
     if (c == 's' || c == 'S') {
       nLinha = 0;
-      if (estado == RODANDO || estado == LIGANDO) encerrarEnsaio(false);
-      else if (estado == DESLIGANDO) {
-        Serial.println("[ATENCAO] Desligamento pelo botao cancelado: cortando a bateria.");
-        finalizar(true);
-      }
-      else if (estado == PAUSADO) {
-        duracaoTeste = etapasIniciadas ? millis() - inicioTeste : 0;
-        ensaioCompleto = false;
-        Serial.println("ENSAIO INTERROMPIDO durante a pausa.");
-        finalizar(true);
-      }
-      else if (estado == EMERGENCIA) desligarTudo();
-      else {
-        fimFita = FIM_NENHUM;
-        desligarTudo();
-        Serial.println("Reles OFF.");
-        if (estado != MANUAL) menu();
-      }
+      parar();
       continue;
     }
     if (c == '\n' || c == '\r') {
@@ -877,6 +886,8 @@ void setup() {
 void loop() {
   verificarSeguranca();
   receberSerial();
+  receberPi();
+  verificarEnlacePi();   // depois de ler o que ja chegou
   atualizarBotao();
   atualizarLigando();
   atualizarEnsaio();

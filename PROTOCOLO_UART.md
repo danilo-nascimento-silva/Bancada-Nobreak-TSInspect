@@ -1,17 +1,18 @@
-# Envio de dados ao Raspberry Pi pela UART
+# Comunicação com o Raspberry Pi pela UART
 
-O firmware (`Teste_Hardware/ProtocoloUart.ino`) envia os eventos e as medições do ensaio ao Raspberry Pi. **É só envio:** o ESP32 não lê nada dessa UART, e o Raspberry não comanda a bancada. A operação continua pelo Monitor Serial.
+O firmware (`Teste_Hardware/ProtocoloUart.ino`) envia os eventos e as medições do ensaio ao Raspberry Pi, que também pode [configurar, iniciar e parar o ensaio](#comandar-pelo-raspberry). O Monitor Serial continua funcionando.
 
-> **Status:** compilado e simulado no computador. **Ainda não testado na bancada.**
+> **Status:** o envio dos dados funcionou na bancada. Os **comandos e o heartbeat** foram compilados e simulados no computador, mas **ainda não testados na bancada**.
 
 ## Ligação
 
 | ESP32 | Raspberry Pi 5 | |
 |---|---|---|
 | GPIO 17 (TX) | RX: GPIO 15, pino físico 10 | 3,3 V |
+| GPIO 16 (RX) | TX: GPIO 14, pino físico 8 | 3,3 V; só para comandar |
 | GND | GND: pino físico 6 | ver o aviso abaixo |
 
-O GPIO 16 fica reservado como RX da mesma porta e não precisa ser ligado. A porta é a `Serial1`, a 115200 baud, 8N1. Não ligue os 5 V nem os 3,3 V entre as placas e não use o conector de 3 pinos marcado **UART** no Raspberry Pi 5.
+Para só receber os dados, o GPIO 16 não precisa ser ligado. A porta é a `Serial1`, a 115200 baud, 8N1. Não ligue os 5 V nem os 3,3 V entre as placas e não use o conector de 3 pinos marcado **UART** no Raspberry Pi 5.
 
 > ⚠️ **Antes de ligar:** o GND do ESP32 está ligado ao negativo da bateria, e a isolação dele em relação à rede **não está confirmada**. Esta ligação leva esse GND ao Raspberry Pi e a tudo o que estiver conectado nele. Veja [PINAGEM.md](PINAGEM.md#️-gnd-comum-com-a-bateria).
 
@@ -35,6 +36,58 @@ Fora de um ensaio não há telemetria. Para testar o fio, abra ou feche o sensor
 Deixe o script rodando e opere o ensaio pelo Monitor Serial. Ao fim de cada ensaio, ele salva um CSV em `raspberry/dados/`, no formato da opção `5`, que aparece na [página de gráficos](raspberry/README.md). Se o script for encerrado com Ctrl+C no meio de um ensaio, salva o que recebeu.
 
 O CSV é montado com o que chega pela UART e pode diferir um pouco do da opção `5`: os instantes das amostras não são os mesmos, as linhas de pausa e emergência repetem a última medição recebida e a porta aberta durante o desligamento não gera linha de pausa.
+
+## Comandar pelo Raspberry
+
+> ⚠️ **O `START` energiza a bancada.** Rode o script somente junto a ela, com a emergência ao alcance. O heartbeat e o `STOP` são software: **não substituem a emergência nem a proteção física**.
+
+Ligue o segundo jumper (tabela acima), deixe o Monitor Serial no menu ou feche-o, e rode:
+
+```bash
+python3 raspberry/controlar.py --rapido --rotulo placa-01
+```
+
+Sem `--rapido`, roda o ensaio padrão (125 s). Com `--tempos 5 10 40 40 20 10`, usa os seus tempos. O script envia a receita, pede que você digite `i` para iniciar, acompanha o ensaio e salva o CSV. **Ctrl+C** para o ensaio; um segundo Ctrl+C encerra o script. Rode `controlar.py` **ou** `receber_uart.py`, nunca os dois juntos, porque a porta é a mesma.
+
+Abrir o Monitor Serial pode reiniciar o ESP32. Abra-o antes de iniciar o ensaio.
+
+### Regras
+
+- **Heartbeat:** num ensaio iniciado pelo Raspberry, se o ESP32 ficar **3 s** sem mensagem válida, envia `LINK_LOST` e para o ensaio: abre rede e carga e desliga o nobreak. Na pausa, encerra o ensaio. Se já estava desligando, deixa o desligamento terminar. A regra continua valendo depois de uma retomada feita no Monitor Serial.
+- Um ensaio iniciado no **Monitor Serial** não depende do Raspberry.
+- O `START` só é aceito com o Monitor Serial no menu, a porta fechada, a emergência solta e um `CONFIG` novo.
+- O `STOP` vale para qualquer ensaio, inclusive o iniciado no Monitor Serial, e no modo manual abre os relés. Durante o desligamento ele não faz nada; para cortar a bateria na hora, use `s` no Monitor Serial.
+- **Retomar** após a pausa pela porta (`c`) e **rearmar** a emergência (`r`) são feitos **só no Monitor Serial**, por alguém junto à bancada. O menu continua funcionando como antes.
+
+### Comandos
+
+Um objeto JSON por linha, terminado em `\n`, com até 256 caracteres. Todos têm `v` (sempre `1`), `id` (inteiro, repetido na resposta) e `type`.
+
+```json
+{"v":1,"id":1,"type":"CONFIG","data":{"steps_ms":[5000,10000,40000,40000,20000,10000]}}
+{"v":1,"id":2,"type":"START"}
+```
+
+| `type` | Efeito | Resposta |
+|---|---|---|
+| `PING` | Mantém o heartbeat; enviar a cada 1 s | `ACK` |
+| `GET_STATUS` | Consulta | `STATUS`: `state`, `configured` (há um `CONFIG` ainda não usado), `remote` (ensaio com heartbeat), `relays` e `safety` |
+| `CONFIG` | Guarda os 6 tempos, sem alterar os do menu. Recusado com ensaio ativo ou em emergência. Um `CONFIG` recusado descarta o anterior | `ACK` ou `ERROR` |
+| `START` | **Energiza a bancada** | `ACK` ou `ERROR` |
+| `STOP` | Para, como o `s` (exceção no desligamento, acima) | `ACK` |
+
+Cada tempo vai de 1000 a 900000 ms, com soma de até 900000 ms. O intervalo das medições é 0,5 s para ensaios de até 60 s e 1 s acima disso.
+
+Respostas: `{"v":1,"type":"ACK","id":2,"data":{"command":"START","status":"OK","state":"STARTING"}}` ou `{"v":1,"type":"ERROR","id":2,"data":{"message":"Porta aberta"}}`. Uma mensagem ilegível recebe `ERROR` com `id` `0`. Os eventos causados por um comando chegam antes da resposta.
+
+### Antes de confiar no controle remoto
+
+Teste na bancada, com a emergência ao alcance:
+
+1. Sem rede e sem bateria: `controlar.py --rapido` deve conversar com o ESP32 e acionar os relés.
+2. Ensaio rápido completo e Ctrl+C no meio de outro.
+3. No meio de um ensaio, solte o jumper do pino físico 8 do Raspberry: em cerca de 3 s deve aparecer `LINK_LOST` e a rede e a carga devem abrir.
+4. Porta e emergência durante um ensaio remoto.
 
 ## Mensagens
 
@@ -62,6 +115,7 @@ Um objeto JSON por linha, terminado em `\n` (o ESP32 envia `\r\n`).
 | `TEST_ABORTED` | Fim sem completar as etapas, inclusive por emergência |
 | `EMERGENCY` | Botão de emergência. Com ensaio em andamento, é seguido de `TEST_ABORTED` |
 | `DOOR_OPENED` / `DOOR_CLOSED` | Mudança da porta, mesmo fora de ensaio |
+| `LINK_LOST` | Ensaio remoto sem mensagem do Raspberry por 3 s: o ensaio é parado |
 | `OUTPUT_NOT_DETECTED` | Saída não apareceu após ligar; o ensaio continua |
 | `SHUTDOWN_PULSE_SKIPPED` | Sem saída detectada no desligamento: botão não acionado |
 | `OUTPUT_STILL_ON` | **Atenção:** saída ainda energizada após o pulso. Confirme com multímetro |
@@ -89,4 +143,4 @@ Enviada somente durante o ensaio (`STARTING`, `RUNNING`, `STOPPING` e `PAUSED`),
 - `relays` é o estado comandado pelo firmware, não a confirmação do contato.
 - `safety` é a leitura direta dos pinos, sem o filtro usado pelas proteções.
 
-Não há confirmação de recebimento nem reenvio: o que for enviado com o Raspberry desligado se perde. O CSV da opção `5` continua disponível no ESP32.
+Eventos e telemetria não têm confirmação de recebimento nem reenvio: o que for enviado com o Raspberry desligado se perde. O CSV da opção `5` continua disponível no ESP32.
