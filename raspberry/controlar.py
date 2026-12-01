@@ -47,6 +47,10 @@ class Controlador:
         self.estado = None       # ultimo estado informado numa resposta
         self.ultimo_recebido = time.monotonic()
         self.parar_pedido = False
+        # Para o diagnostico quando o ESP32 nao responde
+        self.bytes_recebidos = 0
+        self.mensagens_esp = 0   # EVENT ou TELEMETRY
+        self.eco = False         # recebeu de volta o proprio comando
 
     def enviar(self, tipo, dados=None):
         self.ultimo_id += 1
@@ -59,7 +63,9 @@ class Controlador:
     def ler(self):
         """Processa o que chegou; espera no maximo o timeout da porta."""
         # Nao usa readline(): com timeout curto ele devolveria linhas pela metade
-        self.sobra += self.porta.read(self.porta.in_waiting or 1)
+        chegou = self.porta.read(self.porta.in_waiting or 1)
+        self.bytes_recebidos += len(chegou)
+        self.sobra += chegou
         *linhas, self.sobra = self.sobra.split(b"\n")
         for bruta in linhas:
             linha = bruta.decode("utf-8", errors="replace").strip()
@@ -71,6 +77,11 @@ class Controlador:
         try:
             mensagem = json.loads(linha)
             tipo = mensagem["type"]
+            if tipo in ("PING", "GET_STATUS", "CONFIG", "START", "STOP"):
+                self.eco = True
+                return
+            if tipo in ("EVENT", "TELEMETRY"):
+                self.mensagens_esp += 1
             if tipo in ("ACK", "STATUS", "ERROR"):
                 self.respostas[mensagem["id"]] = mensagem
                 if tipo != "ERROR":
@@ -102,6 +113,27 @@ class Controlador:
         if resposta["type"] == "ERROR":
             raise RuntimeError(f"{tipo} recusado: {resposta['data']['message']}")
         return resposta
+
+    def diagnostico(self):
+        """Explica a falta de resposta a partir do que chegou pela porta."""
+        if self.eco:
+            return """Os proprios comandos voltaram: o TX do Raspberry (pino 8) esta ligado
+no RX dele (pino 10), ou os dois fios estao em curto."""
+        if self.mensagens_esp:
+            return """O Raspberry RECEBE do ESP32, mas o comando nao e respondido. Confira:
+  1. se o firmware novo foi gravado no ESP32;
+  2. o fio do pino fisico 8 do Raspberry ate o GPIO 16 do ESP32;
+  3. pinctrl get 14 deve mostrar TXD0."""
+        if self.bytes_recebidos:
+            return f"""Chegaram {self.bytes_recebidos} bytes sem nenhuma mensagem valida. Confira o GND,
+os fios e se outro programa ou o console serial usa a porta."""
+        return """Nada chegou pela porta. Fora de um ensaio, o ESP32 so envia dados ao
+responder a um comando ou quando a porta da bancada muda. Confira:
+  1. se o firmware novo foi gravado no ESP32;
+  2. pino fisico 8 -> GPIO 16, pino fisico 10 -> GPIO 17 e pino 6 -> GND;
+  3. pinctrl get 14,15 deve mostrar TXD0 e RXD0;
+  4. para testar ESP32 -> Raspberry: rode receber_uart.py e abra a porta
+     da bancada; deve aparecer DOOR_OPENED."""
 
     def preparar(self, tempos_s):
         self.porta.write(b"\n")  # descarta restos de uma linha anterior
@@ -191,7 +223,8 @@ def main():
             print("Ensaio iniciado. Ctrl+C para parar.")
             controlador.acompanhar()
     except SemResposta as erro:
-        print(f"ESP32 nao respondeu ao {erro}. Confira a fiacao, o firmware e a porta.")
+        print(f"ESP32 nao respondeu ao {erro} (porta {args.porta}).")
+        print(controlador.diagnostico())
         return 1
     except (RuntimeError, serial.SerialException) as erro:
         print("Erro:", erro)
