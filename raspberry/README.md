@@ -12,16 +12,17 @@ python3 raspberry/painel.py
 
 | Onde | Endereço | O que pode |
 |---|---|---|
-| Tela da bancada (navegador do próprio Raspberry) | `http://localhost:8080` | Iniciar, parar, acompanhar e ver resultados |
+| Tela da bancada (navegador do próprio Raspberry) | `http://localhost:8080` | Iniciar, parar, rearmar a emergência, acompanhar e ver resultados |
 | Outro aparelho na mesma rede | `http://IP_DO_RASPBERRY:8080` | Acompanhar, ver resultados e **parar** |
 
-- Na tela da bancada, use o endereço com `localhost`. Pelo IP, o painel trata o acesso como de rede e não permite iniciar.
+- Na tela da bancada, use o endereço com `localhost`. Pelo IP, o painel trata o acesso como de rede e não permite iniciar nem rearmar.
 - **Não há senha.** Qualquer pessoa na rede pode ver, parar um ensaio e adicionar um CSV. Não exponha à internet. Para bloquear a rede: `--host 127.0.0.1`.
-- Acesso remoto à área de trabalho (VNC) ou um túnel SSH contam como a tela da bancada e **permitem iniciar de longe**.
+- Acesso remoto à área de trabalho (VNC) ou um túnel SSH contam como a tela da bancada e **permitem iniciar e rearmar de longe**.
 - Antes de iniciar, o painel pede para confirmar que você está junto à bancada.
 - **Fechar o navegador não para o ensaio.** Encerrar o `painel.py` ou perder a UART para, em cerca de 3 s, um ensaio iniciado pelo Raspberry (veja as [regras](../PROTOCOLO_UART.md#regras)).
 - PARAR vale para qualquer ensaio. No desligamento ele não faz nada, e não desliga o carregador fora do modo manual.
-- Retomar após a pausa pela porta e rearmar a emergência são feitos no Monitor Serial.
+- **Rearmar a emergência:** o botão aparece na tela da bancada e só é liberado com o botão físico solto. O ensaio não é retomado, e o carregador pode ligar sozinho. Exige o firmware com o comando `REARM`.
+- Retomar após a pausa pela porta é feito no Monitor Serial.
 - As medições ao vivo só chegam durante o ensaio. Os eventos listados são os recebidos desde que o `painel.py` foi aberto.
 - Ensaios iniciados no Monitor Serial também aparecem e têm o CSV salvo.
 - Só um programa pode usar a porta serial: não rode junto com `controlar.py` nem `receber_uart.py`.

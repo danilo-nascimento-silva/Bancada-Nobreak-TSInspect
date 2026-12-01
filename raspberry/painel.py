@@ -7,7 +7,8 @@ ATENCAO: iniciar um ensaio ENERGIZA a bancada.
   python3 painel.py --host 127.0.0.1     -> so no proprio Raspberry
   python3 painel.py --serial COM5        -> outra porta serial
 
-Iniciar: somente pelo navegador do proprio Raspberry, aberto em localhost.
+Iniciar e rearmar a emergencia: somente pelo navegador do proprio Raspberry,
+aberto em localhost.
 Pela rede: acompanhar, ver resultados e PARAR. Nao ha senha.
 
 Este programa envia o heartbeat: se ele for encerrado ou a UART cair, o ESP32
@@ -70,6 +71,8 @@ class Registro(Receptor):
 
 
 class Pedido:
+    """Inicio de ensaio ou, sem tempos, rearme da emergencia."""
+
     def __init__(self, tempos, rotulo, paradas):
         self.tempos = tempos
         self.rotulo = rotulo
@@ -133,10 +136,16 @@ class Painel:
                 stops.clear()
         controlador.respostas.clear()
 
-    def _iniciar(self, controlador, pedido):
+    def _executar(self, controlador, pedido):
         if time.monotonic() - pedido.criado > VALIDADE_PEDIDO:
             return pedido.concluir("O pedido demorou demais. Tente de novo.")
         try:
+            if pedido.tempos is None:
+                if pedido.paradas != self.paradas or pedido.pronto.is_set():
+                    return pedido.concluir("Rearme cancelado.")
+                # Uma tentativa so: um rearme nunca e repetido sozinho
+                controlador.exigir("REARM", tentativas=1)
+                return pedido.concluir()
             controlador.exigir("CONFIG", {"steps_ms": [t * 1000 for t in pedido.tempos]})
             if pedido.paradas != self.paradas or pedido.pronto.is_set():
                 return pedido.concluir("Início cancelado.")
@@ -164,7 +173,7 @@ class Painel:
                     stops.add(controlador.enviar("STOP"))
                     proximo_stop = agora + INTERVALO_STATUS
             try:
-                self._iniciar(controlador, self.pedidos.get_nowait())
+                self._executar(controlador, self.pedidos.get_nowait())
             except queue.Empty:
                 pass
             if time.monotonic() >= proximo_status:
@@ -208,7 +217,7 @@ class Painel:
         if not status:
             return "Sem comunicação com o ESP32."
         if status["safety"]["emergency"] or status["state"] == "EMERGENCY":
-            return "Emergência: solte o botão e rearme no Monitor Serial."
+            return "Emergência: solte o botão e rearme pela tela da bancada."
         if retrato["ativo"]:
             return "Há um ensaio em andamento."
         if status["state"] != "IDLE":
@@ -225,7 +234,20 @@ class Painel:
         if motivo:
             return motivo
         self.aviso_stop = None
-        pedido = Pedido(tempos, rotulo, self.paradas)
+        return self._pedir(Pedido(tempos, rotulo, self.paradas))
+
+    def rearmar(self):
+        """Devolve None se rearmou, ou o motivo da recusa."""
+        status = self.retrato()["status"]
+        if not status:
+            return "Sem comunicação com o ESP32."
+        if status["state"] != "EMERGENCY":
+            return "Não há emergência para rearmar."
+        if status["safety"]["emergency"]:
+            return "O botão de emergência ainda está acionado."
+        return self._pedir(Pedido(None, "", self.paradas))
+
+    def _pedir(self, pedido):
         self.pedidos.put(pedido)
         if not pedido.pronto.wait(ESPERA_PEDIDO):
             pedido.concluir("O painel não respondeu a tempo.")
@@ -277,7 +299,7 @@ class PaginaPainel(servidor.Pagina):
 
     def do_POST(self):
         rota = urlsplit(self.path).path
-        if rota not in ("/api/iniciar", "/api/parar"):
+        if rota not in ("/api/iniciar", "/api/parar", "/api/rearmar"):
             return super().do_POST()
         # Exigir JSON e a mesma origem impede comandos disparados por outro site
         if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
@@ -301,9 +323,12 @@ class PaginaPainel(servidor.Pagina):
             self.painel.parar()
             return self.json(202, {})
         if not self.local():
-            return self.json(403, {"erro": "Só é possível iniciar pela tela da bancada (localhost)."})
+            return self.json(403, {"erro": "Só é possível iniciar ou rearmar pela tela da bancada (localhost)."})
         if corpo.get("confirmo") is not True:
             return self.json(400, {"erro": "Falta a confirmação."})
+        if rota == "/api/rearmar":
+            erro = self.painel.rearmar()
+            return self.json(409, {"erro": erro}) if erro else self.json(200, {})
         try:
             tempos = validar_tempos(corpo.get("tempos"))
         except ValueError as erro:
@@ -334,7 +359,7 @@ def main():
     leitor.start()
     print(f"Painel: http://localhost:{args.porta} (Ctrl+C para sair)", flush=True)
     if args.host != "127.0.0.1":
-        print("Pela rede (sem senha): ver e parar. Iniciar so na tela da bancada.", flush=True)
+        print("Pela rede (sem senha): ver e parar. Iniciar e rearmar so na tela da bancada.", flush=True)
     try:
         http.serve_forever()
     except KeyboardInterrupt:

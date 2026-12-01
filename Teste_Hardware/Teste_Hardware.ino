@@ -1,8 +1,8 @@
 /*
  * Teste de hardware - bancada de nobreak (ESP32 DevKit V1)
  * Operacao pelo Monitor Serial USB, 115200 baud. Pela Serial1, o Raspberry
- * recebe os dados e pode configurar, iniciar e parar o ensaio. Retomar apos a
- * pausa e rearmar a emergencia so pelo Monitor Serial: ver ProtocoloUart.ino.
+ * recebe os dados e pode configurar, iniciar e parar o ensaio e rearmar a
+ * emergencia. Retomar apos a pausa so pelo Monitor Serial: ver ProtocoloUart.ino.
  *
  * Bibliotecas: PZEM004Tv30, INA226_WE, Adafruit_NeoPixel e ArduinoJson
  * Comandos: ver menu. 's' para o ensaio e desliga todos os reles.
@@ -775,7 +775,7 @@ void entrarEmergencia() {
   if (ativo) enviarEvento("TEST_ABORTED");   // estado EMERGENCY: nao passa por finalizar()
   Serial.println("\n!!! PARADA DE EMERGENCIA: todos os reles abertos !!!");
   if (ativo) relatorio(false);
-  Serial.println("Solte o botao de emergencia e digite 'r' para rearmar ('5' imprime o CSV).");
+  Serial.println("Solte o botao de emergencia e digite 'r' para rearmar, ou use o painel ('5' imprime o CSV).");
 }
 
 void entrarPausa() {
@@ -815,13 +815,16 @@ void verificarSeguranca() {
   }
 }
 
-void rearmar() {
+// Comando 'r' e REARM do Raspberry. Volta ao menu, sem retomar o ensaio.
+bool rearmar() {
   if (digitalRead(EMERG_PINO) == EMERG_ACIONADA || !nivelEstavel(EMERG_PINO, !EMERG_ACIONADA)) {
     Serial.println("[BLOQUEADO] O botao de emergencia ainda esta acionado.");
-    return;
+    return false;
   }
   Serial.println("Emergencia rearmada.");
   menu();
+  enviarEvento("EMERGENCY_REARMED");
+  return true;
 }
 
 void continuarEnsaio() {

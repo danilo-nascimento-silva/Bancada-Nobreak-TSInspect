@@ -77,7 +77,7 @@ class Controlador:
         try:
             mensagem = json.loads(linha)
             tipo = mensagem["type"]
-            if tipo in ("PING", "GET_STATUS", "CONFIG", "START", "STOP"):
+            if tipo in ("PING", "GET_STATUS", "CONFIG", "START", "STOP", "REARM"):
                 self.eco = True
                 return
             if tipo in ("EVENT", "TELEMETRY"):

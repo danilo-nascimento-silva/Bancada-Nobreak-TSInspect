@@ -1,6 +1,6 @@
 # Comunicação com o Raspberry Pi pela UART
 
-O firmware (`Teste_Hardware/ProtocoloUart.ino`) envia os eventos e as medições do ensaio ao Raspberry Pi, que também pode [configurar, iniciar e parar o ensaio](#comandar-pelo-raspberry). O Monitor Serial continua funcionando.
+O firmware (`Teste_Hardware/ProtocoloUart.ino`) envia os eventos e as medições do ensaio ao Raspberry Pi, que também pode [configurar, iniciar e parar o ensaio e rearmar a emergência](#comandar-pelo-raspberry). O Monitor Serial continua funcionando.
 
 > **Status:** o envio dos dados funcionou na bancada. Os **comandos e o heartbeat** foram compilados e simulados no computador, mas **ainda não testados na bancada**.
 
@@ -57,7 +57,8 @@ Abrir o Monitor Serial pode reiniciar o ESP32. Abra-o antes de iniciar o ensaio.
 - Um ensaio iniciado no **Monitor Serial** não depende do Raspberry.
 - O `START` só é aceito com o Monitor Serial no menu, a porta fechada, a emergência solta e um `CONFIG` novo.
 - O `STOP` vale para qualquer ensaio, inclusive o iniciado no Monitor Serial, e no modo manual abre os relés. Durante o desligamento ele não faz nada; para cortar a bateria na hora, use `s` no Monitor Serial.
-- **Retomar** após a pausa pela porta (`c`) e **rearmar** a emergência (`r`) são feitos **só no Monitor Serial**, por alguém junto à bancada. O menu continua funcionando como antes.
+- **Retomar** após a pausa pela porta (`c`) é feito **só no Monitor Serial**, por alguém junto à bancada. O menu continua funcionando como antes.
+- O `REARM` só é aceito em emergência e com o **botão físico solto**. Faz o mesmo que o `r`: volta ao menu, sem retomar o ensaio. Como depois de qualquer rearme, **o carregador pode ligar sozinho**. O ESP32 não sabe quem enviou o comando: o `painel.py` só o envia pela tela da bancada.
 
 ### Comandos
 
@@ -75,6 +76,7 @@ Um objeto JSON por linha, terminado em `\n`, com até 256 caracteres. Todos têm
 | `CONFIG` | Guarda os 6 tempos, sem alterar os do menu. Recusado com ensaio ativo ou em emergência. Um `CONFIG` recusado descarta o anterior | `ACK` ou `ERROR` |
 | `START` | **Energiza a bancada** | `ACK` ou `ERROR` |
 | `STOP` | Para, como o `s` (exceção no desligamento, acima) | `ACK` |
+| `REARM` | Rearma a emergência, como o `r` | `ACK` ou `ERROR` |
 
 Cada tempo vai de 1000 a 900000 ms, com soma de até 900000 ms. O intervalo das medições é 0,5 s para ensaios de até 60 s e 1 s acima disso.
 
@@ -114,6 +116,7 @@ Um objeto JSON por linha, terminado em `\n` (o ESP32 envia `\r\n`).
 | `TEST_FINISHED` | Fim, com as seis etapas completas. **Não** significa placa aprovada |
 | `TEST_ABORTED` | Fim sem completar as etapas, inclusive por emergência |
 | `EMERGENCY` | Botão de emergência. Com ensaio em andamento, é seguido de `TEST_ABORTED` |
+| `EMERGENCY_REARMED` | Emergência rearmada, pelo Raspberry ou pelo Monitor Serial |
 | `DOOR_OPENED` / `DOOR_CLOSED` | Mudança da porta, mesmo fora de ensaio |
 | `LINK_LOST` | Ensaio remoto sem mensagem do Raspberry por 3 s: o ensaio é parado |
 | `OUTPUT_NOT_DETECTED` | Saída não apareceu após ligar; o ensaio continua |

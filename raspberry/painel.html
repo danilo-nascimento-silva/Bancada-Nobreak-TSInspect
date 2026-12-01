@@ -89,6 +89,10 @@ dialog input[type=checkbox] { min-height: 0; width: 26px; height: 26px; flex: no
     <div id="estado">Conectando...</div>
     <div id="detalhe"></div>
     <div class="etapas" id="etapas"></div>
+    <div id="rearme" hidden>
+      <p><button id="rearmar" disabled>Rearmar emergência...</button></p>
+      <p class="menor" id="avisoRearme" role="status"></p>
+    </div>
     <p id="resultado" hidden><a id="verResultado">Ver os gráficos deste ensaio</a></p>
   </section>
 
@@ -115,14 +119,14 @@ dialog input[type=checkbox] { min-height: 0; width: 26px; height: 26px; flex: no
     <div id="personalizado" hidden></div>
     <p class="menor" id="bloqueio" role="status"></p>
   </section>
-  <section class="cartao menor" id="soVer" hidden>Acesso pela rede: você pode acompanhar, ver os resultados e parar. Para iniciar, use a tela da bancada em <b>http://localhost:8080</b>.</section>
+  <section class="cartao menor" id="soVer" hidden>Acesso pela rede: você pode acompanhar, ver os resultados e parar. Para iniciar ou rearmar a emergência, use a tela da bancada em <b>http://localhost:8080</b>.</section>
 
   <section class="cartao">
     <h2>Eventos desde que o painel foi aberto no Raspberry</h2>
     <ul id="eventos"></ul>
   </section>
 
-  <p class="rodape">PARAR é um comando por software: <b>não substitui o botão de emergência</b>. Relés desligados não garantem a bancada desenergizada. Retomar após a pausa pela porta e rearmar a emergência são feitos no Monitor Serial.</p>
+  <p class="rodape">PARAR é um comando por software: <b>não substitui o botão de emergência</b>. Relés desligados não garantem a bancada desenergizada. Retomar após a pausa pela porta é feito no Monitor Serial.</p>
 </main>
 
 <dialog id="confirma">
@@ -132,6 +136,16 @@ dialog input[type=checkbox] { min-height: 0; width: 26px; height: 26px; flex: no
   <div class="linha">
     <button id="cancelar">Cancelar</button>
     <button id="confirmar" disabled>Iniciar agora</button>
+  </div>
+</dialog>
+
+<dialog id="confirmaRearme">
+  <h2>Rearmar a emergência</h2>
+  <p>O ensaio interrompido <b>não é retomado</b>. Ao rearmar, o <b>carregador pode ligar sozinho</b>.</p>
+  <label class="marca"><input type="checkbox" id="cienteRearme">Estou junto à bancada e o motivo da emergência foi resolvido.</label>
+  <div class="linha">
+    <button id="cancelarRearme">Cancelar</button>
+    <button id="confirmarRearme" disabled>Rearmar agora</button>
   </div>
 </dialog>
 
@@ -147,13 +161,13 @@ const ESTADOS = {
   RUNNING: ["Em ensaio", "azul", ""],
   STOPPING: ["Desligando", "azul", "Rede e carga desligadas; desligando o nobreak."],
   PAUSED: ["Pausado: porta aberta", "amarelo", "Feche a porta e envie c no Monitor Serial, ou toque em PARAR para encerrar."],
-  EMERGENCY: ["EMERGÊNCIA", "vermelho", "Solte o botão e envie r no Monitor Serial."],
+  EMERGENCY: ["EMERGÊNCIA", "vermelho", "Todos os relés foram desligados pela emergência."],
 };
 const EVENTOS = {
   TEST_STARTED: "Ensaio iniciado", STEP_STARTED: "Etapa iniciada", TEST_STOPPING: "Desligando",
   TEST_PAUSED: "Pausado pela porta", TEST_RESUMED: "Retomado",
   TEST_FINISHED: "Ensaio concluído (não significa placa aprovada)", TEST_ABORTED: "Ensaio interrompido",
-  EMERGENCY: "PARADA DE EMERGÊNCIA", DOOR_OPENED: "Porta aberta", DOOR_CLOSED: "Porta fechada",
+  EMERGENCY: "PARADA DE EMERGÊNCIA", EMERGENCY_REARMED: "Emergência rearmada", DOOR_OPENED: "Porta aberta", DOOR_CLOSED: "Porta fechada",
   OUTPUT_NOT_DETECTED: "Saída não detectada após ligar", SHUTDOWN_PULSE_SKIPPED: "Sem saída: botão do nobreak não acionado",
   OUTPUT_STILL_ON: "ATENÇÃO: saída ainda energizada. Confirme com multímetro",
   LINK_LOST: "ESP32 ficou sem comunicação e parou o ensaio",
@@ -161,6 +175,7 @@ const EVENTOS = {
 const GRAVES = ["EMERGENCY", "OUTPUT_STILL_ON", "LINK_LOST"];
 const $ = id => document.getElementById(id);
 let dados = null, enviando = false, erroInicio = "";
+let rearmando = false, erroRearme = "";
 
 function el(pai, tag, texto, classe) {
   const e = document.createElement(tag);
@@ -222,6 +237,17 @@ function desenhar() {
     el($("etapas"), "div", `${i + 1}. ${nome}`, classe);
   });
 
+  const emergencia = !!s && s.state === "EMERGENCY";
+  if (!emergencia) erroRearme = "";
+  const podeRearmar = emergencia && dados.local && !s.safety.emergency;
+  $("rearme").hidden = !emergencia;
+  $("rearmar").hidden = !(emergencia && dados.local);
+  $("rearmar").disabled = rearmando || !podeRearmar;
+  if (emergencia) $("avisoRearme").textContent = erroRearme ||
+    (s.safety.emergency ? "Solte o botão físico de emergência." + (dados.local ? " Depois o rearme é liberado aqui." : " Depois rearme na tela da bancada.")
+      : dados.local ? "Botão de emergência solto." : "O rearme é feito na tela da bancada.");
+  if ($("confirmaRearme").open && !podeRearmar) $("confirmaRearme").close();
+
   const csv = dados && !dados.ativo && dados.ultimo_csv;
   $("resultado").hidden = !csv;
   if (csv) $("verResultado").href = "/resultados#" + encodeURIComponent(csv);
@@ -245,8 +271,10 @@ function desenhar() {
   // Alertas: STOP sem confirmacao, ou evento grave do ensaio mais recente
   let alerta = dados && dados.aviso_stop;
   if (!alerta && dados) {
+    let rearmada = false;   // a lista vai do evento mais novo ao mais antigo
     for (const e of dados.eventos) {
-      if (GRAVES.includes(e.evento)) { alerta = `${e.hora} — ${EVENTOS[e.evento]}`; break; }
+      if (e.evento === "EMERGENCY_REARMED") rearmada = true;
+      if (GRAVES.includes(e.evento) && !(rearmada && e.evento === "EMERGENCY")) { alerta = `${e.hora} — ${EVENTOS[e.evento]}`; break; }
       if (e.evento === "TEST_STARTED") break;
     }
   }
@@ -274,6 +302,7 @@ async function enviar(url, corpo) {
 $("parar").onclick = async () => {
   erroInicio = "";
   if ($("confirma").open) $("confirma").close();
+  if ($("confirmaRearme").open) $("confirmaRearme").close();
   try { await enviar("/api/parar", {}); }
   catch (e) { alert("O comando PARAR não foi entregue: " + e.message + "\nVerifique a bancada no local."); }
 };
@@ -296,6 +325,23 @@ $("confirmar").onclick = async () => {
   try { await enviar("/api/iniciar", { confirmo: true, tempos: tempos(), rotulo: $("rotulo").value }); }
   catch (e) { erroInicio = "Não iniciado: " + e.message; }
   enviando = false;
+};
+
+$("rearmar").onclick = () => {
+  erroRearme = "";
+  $("cienteRearme").checked = false;
+  $("confirmarRearme").disabled = true;
+  $("confirmaRearme").showModal();
+};
+$("cienteRearme").onchange = () => { $("confirmarRearme").disabled = !$("cienteRearme").checked; };
+$("cancelarRearme").onclick = () => $("confirmaRearme").close();
+$("confirmarRearme").onclick = async () => {
+  $("confirmaRearme").close();
+  rearmando = true;
+  desenhar();
+  try { await enviar("/api/rearmar", { confirmo: true }); }
+  catch (e) { erroRearme = "Não rearmado: " + e.message; }
+  rearmando = false;
 };
 
 async function atualizar() {

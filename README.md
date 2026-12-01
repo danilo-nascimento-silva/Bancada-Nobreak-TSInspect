@@ -145,7 +145,7 @@ Os 12,8 V consideram a queda do diodo. Com a fonte em 13,5 V, a bateria fica em 
 
 | Evento | O que acontece | Para voltar |
 |---|---|---|
-| Emergência | Abre todos os relés e encerra o ensaio | Solte o botão e envie `r` |
+| Emergência | Abre todos os relés e encerra o ensaio | Solte o botão e envie `r`, ou rearme pelo [painel](raspberry/README.md#painel-de-operação) |
 | Porta aberta no ensaio | Abre todos os relés e pausa, sem limite de tempo | Feche a porta e envie `c`: o nobreak é religado e a **etapa recomeça**. `s` encerra |
 | Porta aberta na espera do carregador | Cancela o ensaio antes de energizar | Feche a porta e inicie de novo |
 | Porta aberta fora do ensaio | Bloqueia o início e, no manual, os relés | Feche a porta |
@@ -190,7 +190,7 @@ As colunas `ent_ok`, `sai_ok` e `bat_ok` valem `1` com leitura válida e `0` sem
 
 Os eventos e as medições do ensaio também saem pela UART (GPIO 17), em JSON. No Raspberry, `python3 raspberry/receber_uart.py` mostra os dados e salva o CSV de cada ensaio automaticamente.
 
-Para operar pelo navegador, use o [painel](raspberry/README.md#painel-de-operação): `python3 raspberry/painel.py`. Pelo terminal, use `python3 raspberry/controlar.py --rapido`. **O início energiza a bancada.** Num ensaio iniciado pelo Raspberry, o ESP32 para se ficar 3 s sem mensagem dele; isso não substitui a emergência. Retomar após a pausa e rearmar continuam no Monitor Serial. **Os comandos ainda não foram testados na bancada.** Ligação, aviso de isolação, regras e formato em [PROTOCOLO_UART.md](PROTOCOLO_UART.md).
+Para operar pelo navegador, use o [painel](raspberry/README.md#painel-de-operação): `python3 raspberry/painel.py`. Pelo terminal, use `python3 raspberry/controlar.py --rapido`. **O início energiza a bancada.** Num ensaio iniciado pelo Raspberry, o ESP32 para se ficar 3 s sem mensagem dele; isso não substitui a emergência. A emergência pode ser rearmada pelo painel, na tela da bancada, com o botão físico solto. Retomar após a pausa continua no Monitor Serial. **Os comandos ainda não foram testados na bancada.** Ligação, aviso de isolação, regras e formato em [PROTOCOLO_UART.md](PROTOCOLO_UART.md).
 
 ### Ver os gráficos
 

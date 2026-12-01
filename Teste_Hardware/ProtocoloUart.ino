@@ -4,8 +4,8 @@
  *
  * Envia: EVENT (mudancas do ensaio e da porta), TELEMETRY (periodica,
  * durante o ensaio) e as respostas ACK, STATUS e ERROR.
- * Recebe: PING, GET_STATUS, CONFIG, START e STOP. Retomar apos a pausa e
- * rearmar a emergencia ficam so no Monitor Serial.
+ * Recebe: PING, GET_STATUS, CONFIG, START, STOP e REARM. Retomar apos a
+ * pausa fica so no Monitor Serial.
  *
  * Num ensaio iniciado pelo Raspberry, ficar PI_TIMEOUT_MS sem mensagem dele
  * para o ensaio. Isso NAO substitui a emergencia nem a protecao fisica.
@@ -252,6 +252,17 @@ static void comandoStop(long id) {
   responderOk(id, "STOP");
 }
 
+// So com o botao fisico solto. Nao retoma o ensaio, mas o carregador pode religar.
+static void comandoRearm(long id) {
+  if (estado != EMERGENCIA) {
+    responderErro(id, "Nao ha emergencia para rearmar");
+    return;
+  }
+  Serial.println("[PI] Pedido de rearme recebido.");
+  if (rearmar()) responderOk(id, "REARM");
+  else responderErro(id, "O botao de emergencia ainda esta acionado");
+}
+
 static void processarMensagemPi(const char* txt) {
   JsonDocument doc;
   if (deserializeJson(doc, txt)) {
@@ -275,6 +286,7 @@ static void processarMensagemPi(const char* txt) {
   else if (strcmp(tipo, "CONFIG") == 0) comandoConfig(id, doc["data"]);
   else if (strcmp(tipo, "START") == 0) comandoStart(id);
   else if (strcmp(tipo, "STOP") == 0) comandoStop(id);
+  else if (strcmp(tipo, "REARM") == 0) comandoRearm(id);
   else responderErro(id, "Comando desconhecido");
 }
 
