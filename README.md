@@ -1,6 +1,6 @@
 # Bancada de Teste de Nobreak
 
-Firmware para ESP32 que testa o hardware de uma bancada de ensaio de nobreak. Ele aciona a rede, a carga, a bateria e o botão do nobreak, monitora a emergência e a porta, carrega a bateria entre os ensaios e mede entrada, saída e bateria. Toda a operação é feita pelo Monitor Serial.
+Firmware para ESP32 que testa o hardware de uma bancada de ensaio de nobreak. Ele aciona a rede, a carga, a bateria e o botão do nobreak, monitora a emergência e a porta, carrega a bateria entre os ensaios e mede entrada, saída e bateria. A operação é feita pelo Monitor Serial; um Raspberry Pi também pode iniciar, acompanhar e parar o ensaio.
 
 > **Status:** ensaio e fita de LED testados em bancada. Emergência, porta, relé da bateria e carregador foram compilados, mas **ainda não testados no hardware**. Os valores medidos não são aprovados nem reprovados automaticamente.
 
@@ -33,6 +33,7 @@ Firmware para ESP32 que testa o hardware de uma bancada de ensaio de nobreak. El
 | INA226 SDA / SCL | GPIO 21 / 22 |
 | INA226 | `0x44` |
 | Dados da fita de LED (12 V, por buffer de 5 V) | GPIO 27 |
+| ESP32 TX / RX para o Raspberry Pi | GPIO 17 / 16 |
 
 Para desenhar o circuito, veja [PINAGEM.md](PINAGEM.md).
 
@@ -45,6 +46,7 @@ O PZEM de entrada fica depois do relé de rede. Por isso, com a rede cortada, el
    - PZEM004Tv30 1.2.1
    - INA226_WE 1.3.0
    - Adafruit NeoPixel 1.15.5
+   - ArduinoJson 7.4.2
 3. Abra `Teste_Hardware/Teste_Hardware.ino`.
 4. Em **Tools > Board > esp32**, escolha **DOIT ESP32 DEVKIT V1** (ou **ESP32 Dev Module**).
 5. Escolha a porta em **Tools > Port** e grave.
@@ -183,6 +185,12 @@ Os dados ficam na RAM e se perdem quando o ESP32 reinicia. Reabrir o Monitor Ser
 
 As colunas `ent_ok`, `sai_ok` e `bat_ok` valem `1` com leitura válida e `0` sem leitura. Sem leitura, o valor gravado é zero e **não é uma medição**.
 
+### Raspberry Pi
+
+Os eventos e as medições do ensaio também saem pela UART (GPIO 17), em JSON. No Raspberry, `python3 raspberry/receber_uart.py` mostra os dados e salva o CSV de cada ensaio automaticamente.
+
+Para comandar, use `python3 raspberry/controlar.py --rapido`. **O início energiza a bancada.** Num ensaio iniciado pelo Raspberry, o ESP32 para se ficar 3 s sem mensagem dele; isso não substitui a emergência. Retomar após a pausa e rearmar continuam no Monitor Serial. **Os comandos ainda não foram testados na bancada.** Ligação, aviso de isolação, regras e formato em [PROTOCOLO_UART.md](PROTOCOLO_UART.md).
+
 ### Ver os gráficos
 
 A página em `raspberry/` mostra o CSV em gráficos e precisa só do Python 3. Na pasta do projeto:
@@ -199,7 +207,8 @@ No Raspberry Pi, use `python3`. Abra `http://localhost:8080`. Mais detalhes em [
 |---|---|
 | `Teste_Hardware/` | Firmware da bancada, incluindo emergência, porta e fita de LED |
 | `libraries/` | Bibliotecas usadas |
-| `raspberry/` | Página de gráficos dos resultados |
+| `raspberry/` | Recepção e comando pela UART e página de gráficos dos resultados |
+| `PROTOCOLO_UART.md` | Comunicação com o Raspberry |
 | `PINAGEM.md` | Relação de IOs para o desenho do circuito |
 | `teste_ina/` | Varredura I²C e identificação do INA226 |
 | `Algoritmo_Pzem004t.ino` | Exemplo de leitura dos PZEM (usa os pinos 16/17 e os endereços `0x05`/`0x06`) |

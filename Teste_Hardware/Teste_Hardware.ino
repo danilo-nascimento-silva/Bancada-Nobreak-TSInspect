@@ -1,8 +1,10 @@
 /*
  * Teste de hardware - bancada de nobreak (ESP32 DevKit V1)
- * Sem Raspberry. Operacao pelo Monitor Serial USB, 115200 baud.
+ * Operacao pelo Monitor Serial USB, 115200 baud. Pela Serial1, o Raspberry
+ * recebe os dados e pode configurar, iniciar e parar o ensaio. Retomar apos a
+ * pausa e rearmar a emergencia so pelo Monitor Serial: ver ProtocoloUart.ino.
  *
- * Bibliotecas: PZEM004Tv30, INA226_WE e Adafruit_NeoPixel
+ * Bibliotecas: PZEM004Tv30, INA226_WE, Adafruit_NeoPixel e ArduinoJson
  * Comandos: ver menu. 's' para o ensaio e desliga todos os reles.
  *
  * ATENCAO: desligar os reles NAO garante a saida desenergizada: o nobreak
@@ -12,6 +14,7 @@
 #include <INA226_WE.h>
 #include <PZEM004Tv30.h>
 #include <Adafruit_NeoPixel.h>
+#include <ArduinoJson.h>
 #include <math.h>
 
 // ---------- Pinos e enderecos ----------
@@ -148,6 +151,7 @@ int nPausas = 0;
 bool portaAbertaAntes = false;
 uint32_t inicioRede = 0, inicioCarga = 0;   // quando cada rele fechou
 bool botaoPressionado = false;
+bool controleRemoto = false;   // ensaio iniciado pelo Raspberry: exige mensagens dele
 uint32_t inicioBotao = 0, fimBotao = 0;
 uint32_t inicioFase = 0;       // fases LIGANDO e DESLIGANDO
 bool pulsou = false;
@@ -497,6 +501,7 @@ void aplicarEtapa() {
   setCarga(CARGA_ETAPA[etapa]);
   Serial.printf("\n>>> ETAPA %d/6 - %s (%.1f s) rede=%s carga=%s\n", etapa + 1, NOME_ETAPA[etapa],
                 tempos[etapa] / 1000.0, releRede ? "ON" : "OFF", releCarga ? "ON" : "OFF");
+  enviarEvento("STEP_STARTED");
 }
 
 // Reserva espaco no fim do buffer para os eventos; a emergencia tem a ultima vaga
@@ -618,6 +623,8 @@ void iniciarEnsaio() {
   etapasIniciadas = false;
   houveEmergencia = false;
   nPausas = 0;
+  controleRemoto = false;
+  reiniciarTelemetria();
   setCarregador(false);
   if (estadoCarregador == CR_CARREGANDO) estadoCarregador = CR_PENDENTE;
   if (cortouCarregador && millis() - fimCarregador < ASSENTAR_MS) {
@@ -625,13 +632,20 @@ void iniciarEnsaio() {
     Serial.printf("Carregador desligado. Aguardando ate %d s para a tensao da bateria assentar ('s' cancela)...\n",
                   ASSENTAR_MS / 1000);
   } else ligarNobreak();
+  enviarEvento("TEST_STARTED");
+}
+
+// Cancela o ensaio ainda na espera do carregador (nada foi energizado)
+void cancelarAguardando(const char* motivo) {
+  Serial.printf("Ensaio cancelado: %s.\n", motivo);
+  enviarEvento("TEST_ABORTED", "ABORTED");
+  menu();
 }
 
 void atualizarAguardando() {
   if (estado != AGUARDANDO || millis() - fimCarregador < ASSENTAR_MS) return;
   if (!portaFechada()) {
-    Serial.println("[BLOQUEADO] Porta aberta: ensaio cancelado.");
-    menu();
+    cancelarAguardando("porta aberta");
     return;
   }
   ligarNobreak();
@@ -663,6 +677,7 @@ void atualizarLigando() {
     comecarEtapas();
   } else if (millis() - fimBotao >= ESPERA_LIGAR_MS) {
     Serial.println("[AVISO] Saida nao detectada apos o pulso. O teste continua.");
+    enviarEvento("OUTPUT_NOT_DETECTED");
     comecarEtapas();
   }
 }
@@ -670,6 +685,8 @@ void atualizarLigando() {
 void finalizar(bool cancelado) {
   desligarTudo();   // corta tambem a bateria
   estadoCarregador = CR_PENDENTE;   // recarrega depois de todo ensaio
+  if (ensaioCompleto) enviarEvento("TEST_FINISHED", "FINISHED");
+  else enviarEvento("TEST_ABORTED", "ABORTED");
   if (erroEnsaio) fimFita = FIM_ERRO;
   else if (ensaioCompleto && !cancelado) fimFita = FIM_OK;
   else fimFita = FIM_NENHUM;
@@ -689,6 +706,7 @@ void encerrarEnsaio(bool completo) {
   pulsou = false;
   inicioFase = millis();
   estado = DESLIGANDO;
+  enviarEvento("TEST_STOPPING");
 }
 
 void atualizarDesligando() {
@@ -698,6 +716,7 @@ void atualizarDesligando() {
     // Sem saida detectada nao pulsa: o pulso poderia LIGAR o nobreak
     if (!saidaLigada()) {
       Serial.println("[AVISO] Saida nao detectada (desligada ou PZEM sem resposta): botao nao acionado.");
+      enviarEvento("SHUTDOWN_PULSE_SKIPPED");
       finalizar(false);
     } else {
       pulsou = true;
@@ -709,6 +728,7 @@ void atualizarDesligando() {
   } else if (millis() - fimBotao >= ESPERA_DESLIGAR_MS) {
     Serial.println("[ATENCAO] A saida do nobreak continuou energizada apos o pulso. Cortando a bateria; confirme com multimetro.");
     erroEnsaio = true;
+    enviarEvento("OUTPUT_STILL_ON");
     finalizar(false);
   }
 }
@@ -734,7 +754,7 @@ void atualizarEnsaio() {
 
 // ---------- Emergencia e porta ----------
 bool ensaioAtivo() {
-  return estado == LIGANDO || estado == RODANDO || estado == DESLIGANDO || estado == PAUSADO;
+  return estado == AGUARDANDO || estado == LIGANDO || estado == RODANDO || estado == DESLIGANDO || estado == PAUSADO;
 }
 
 void entrarEmergencia() {
@@ -751,6 +771,8 @@ void entrarEmergencia() {
   estado = EMERGENCIA;
   fimFita = FIM_NENHUM;
   atualizarFita();
+  enviarEvento("EMERGENCY");
+  if (ativo) enviarEvento("TEST_ABORTED");   // estado EMERGENCY: nao passa por finalizar()
   Serial.println("\n!!! PARADA DE EMERGENCIA: todos os reles abertos !!!");
   if (ativo) relatorio(false);
   Serial.println("Solte o botao de emergencia e digite 'r' para rearmar ('5' imprime o CSV).");
@@ -762,6 +784,7 @@ void entrarPausa() {
   registrar(EV_PAUSA);
   estado = PAUSADO;
   atualizarFita();
+  enviarEvento("TEST_PAUSED");
   Serial.printf("\n[PAUSA] Porta aberta na etapa %d: todos os reles abertos.\n", etapa + 1);
   Serial.println("Feche a porta e digite 'c' para recomecar a etapa, ou 's' para encerrar.");
 }
@@ -786,6 +809,7 @@ void verificarSeguranca() {
   if (aberta != portaAbertaAntes) {
     portaAbertaAntes = aberta;
     Serial.println(aberta ? "[PORTA] Aberta." : "[PORTA] Fechada.");
+    enviarEvento(aberta ? "DOOR_OPENED" : "DOOR_CLOSED");
   }
 }
 
@@ -806,9 +830,34 @@ void continuarEnsaio() {
   registrar(EV_RETOMADA);
   Serial.printf("Retomando: a etapa %d vai recomecar.\n", etapa + 1);
   ligarNobreak();
+  enviarEvento("TEST_RESUMED");
 }
 
 // ---------- Comandos ----------
+// Para o que estiver em andamento: comando 's' e STOP do Raspberry
+void parar() {
+  if (estado == RODANDO || estado == LIGANDO) encerrarEnsaio(false);
+  else if (estado == AGUARDANDO) cancelarAguardando("parado antes de energizar");
+  else if (estado == DESLIGANDO) {
+    Serial.println("[ATENCAO] Desligamento pelo botao cancelado: cortando a bateria.");
+    finalizar(true);
+  }
+  else if (estado == PAUSADO) {
+    duracaoTeste = etapasIniciadas ? millis() - inicioTeste : 0;
+    ensaioCompleto = false;
+    Serial.println("ENSAIO INTERROMPIDO durante a pausa.");
+    finalizar(true);
+  }
+  else if (estado == EMERGENCIA) desligarTudo();
+  else {
+    fimFita = FIM_NENHUM;
+    desligarTudo();
+    if (estado == MANUAL) setCarregador(false);
+    Serial.println("Reles OFF.");
+    if (estado != MANUAL) menu();
+  }
+}
+
 void pedirConfirmacao() {
   uint32_t total = 0;
   Serial.print("Tempos (s):");
@@ -928,25 +977,7 @@ void receberSerial() {
     // 's' age na hora, sem esperar o fim da linha
     if (c == 's' || c == 'S') {
       nLinha = 0;
-      if (estado == RODANDO || estado == LIGANDO) encerrarEnsaio(false);
-      else if (estado == DESLIGANDO) {
-        Serial.println("[ATENCAO] Desligamento pelo botao cancelado: cortando a bateria.");
-        finalizar(true);
-      }
-      else if (estado == PAUSADO) {
-        duracaoTeste = etapasIniciadas ? millis() - inicioTeste : 0;
-        ensaioCompleto = false;
-        Serial.println("ENSAIO INTERROMPIDO durante a pausa.");
-        finalizar(true);
-      }
-      else if (estado == EMERGENCIA) desligarTudo();
-      else {
-        fimFita = FIM_NENHUM;
-        desligarTudo();
-        if (estado == MANUAL) setCarregador(false);
-        Serial.println("Reles OFF.");
-        if (estado != MANUAL) menu();
-      }
+      parar();
       continue;
     }
     if (c == '\n' || c == '\r') {
@@ -985,6 +1016,7 @@ void setup() {
   atualizarFita();
 
   Serial.begin(115200);
+  iniciarProtocolo();
   delay(300);
 
   pzemEnt = PZEM004Tv30(Serial2, PZEM_RX, PZEM_TX, END_ENTRADA);
@@ -1005,6 +1037,8 @@ void setup() {
 void loop() {
   verificarSeguranca();
   receberSerial();
+  receberPi();
+  verificarEnlacePi();   // depois de ler o que ja chegou
   atualizarBotao();
   atualizarAguardando();
   atualizarLigando();
@@ -1013,6 +1047,7 @@ void loop() {
   atualizarSensores();
   atualizarCarregador();
   atualizarFita();
+  atualizarTelemetria();
 
   if (estado == MANUAL && leituraContinua && millis() - ultimaContinua >= 1000) {
     ultimaContinua = millis();

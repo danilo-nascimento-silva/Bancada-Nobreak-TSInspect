@@ -18,6 +18,8 @@ Bancada de teste de nobreak. Placa: **ESP32 DevKit V1 (ESP32-WROOM-32)**, lógic
 | 21 | Bidirecional | INA226 SDA | Dados I²C | I²C |
 | 22 | Saída | INA226 SCL | Clock I²C | I²C |
 | 27 | Saída | Conector da fita de LED, por buffer de nível | Dados da fita (WS2811) | 3,3 V no ESP32, 5 V na fita |
+| 17 | Saída (TX) | **RX** do Raspberry Pi | Envio dos dados do ensaio ([PROTOCOLO_UART.md](PROTOCOLO_UART.md)) | UART1, 115200 8N1, 3,3 V. Ver o aviso de GND abaixo |
+| 16 | Entrada (RX) | **TX** do Raspberry Pi | Comandos do Raspberry (mesma UART). Pull-up interno | UART1, 115200 8N1, **só 3,3 V**. Ver o aviso de GND abaixo |
 | USB | - | Computador | Monitor Serial e gravação (usa GPIO 1 e 3; não ligar nada neles) | 115200 baud |
 
 ## Dispositivos
