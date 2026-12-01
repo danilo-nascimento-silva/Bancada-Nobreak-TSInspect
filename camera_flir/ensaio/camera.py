@@ -1,0 +1,205 @@
+"""
+Gravacao de frames termicos 16 bits.
+
+* Gravador       -> camera FLIR A70 real (PySpin).
+* GravadorFalso  -> camera sintetica, para testar o fluxo sem hardware (--sem-camera).
+
+Os dois tem a mesma interface: iniciar(), comecar_gravacao(), t_ms(), parar_gravacao(), encerrar().
+"""
+import csv
+import os
+import threading
+import time
+from datetime import datetime
+
+import cv2
+import numpy as np
+
+from . import config
+
+
+def raw_para_celsius(raw):
+    return raw.astype(np.float32) / 100.0 - 273.15
+
+
+class _GravadorBase:
+    def __init__(self):
+        self.gravando = False
+        self.pasta = None
+        self.t0 = None
+        self.n = 0
+        self.incompletos = 0
+        self.intervalo_s = config.FRAME_INTERVALO_S   # segundos entre frames salvos (0 = todos)
+        self.ultimo = None                            # {"t_ms","tmin_c","tmedia_c","tmax_c"} do ultimo frame salvo
+        self._ultimo = -1e9
+        self._csv = None
+        self._w = None
+        self._lock = threading.Lock()
+        self._parar = threading.Event()
+        self.thread = None
+
+    # ---- ciclo de vida
+    def iniciar(self):
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+
+    def encerrar(self):
+        self._parar.set()
+        if self.thread is not None and self.thread.is_alive():
+            self.thread.join(timeout=3)
+
+    # ---- gravacao
+    def comecar_gravacao(self, test_id):
+        agora = datetime.now()
+        pasta = os.path.join(config.SAIDA, "%s_%s" % (test_id, agora.strftime("%Y%m%d_%H%M%S")))
+        self.ultimo = None
+        os.makedirs(os.path.join(pasta, "frames"), exist_ok=True)
+        with self._lock:
+            self.pasta = pasta
+            self.n = 0
+            self.incompletos = 0
+            self._ultimo = -1e9
+            self._csv = open(os.path.join(pasta, "frames.csv"), "w", newline="", encoding="utf-8")
+            self._w = csv.writer(self._csv)
+            self._w.writerow(["n", "arquivo", "t_ms", "tmin_c", "tmedia_c", "tmax_c"])
+            self.t0 = time.monotonic()
+            self.gravando = True
+        print("Gravando em", pasta)
+        return pasta, agora
+
+    def t_ms(self):
+        return int((time.monotonic() - self.t0) * 1000)
+
+    def parar_gravacao(self):
+        with self._lock:
+            self.gravando = False
+            if self._csv:
+                self._csv.close()
+                self._csv = None
+        print("Gravacao encerrada: %d frames, %d incompletos descartados." % (self.n, self.incompletos))
+
+    def _deve_salvar(self):
+        with self._lock:
+            if not self.gravando:
+                return False
+            t = time.monotonic() - self.t0
+            return self.intervalo_s <= 0 or (t - self._ultimo) >= self.intervalo_s
+
+    def _salvar(self, raw):
+        with self._lock:
+            if not self.gravando:
+                return
+            t = time.monotonic() - self.t0
+            self._ultimo = t
+            nome = "frame_%06d_%d.png" % (self.n, int(t * 1000))
+            cv2.imwrite(os.path.join(self.pasta, "frames", nome), raw)
+            c = raw_para_celsius(raw)
+            self._w.writerow([self.n, nome, int(t * 1000), "%.2f" % c.min(), "%.2f" % c.mean(), "%.2f" % c.max()])
+            self._csv.flush()
+            self.ultimo = {"n": self.n, "t_ms": int(t * 1000), "tmin_c": round(float(c.min()), 2),
+                           "tmedia_c": round(float(c.mean()), 2), "tmax_c": round(float(c.max()), 2)}
+            self.n += 1
+
+    def _loop(self):
+        raise NotImplementedError
+
+
+class Gravador(_GravadorBase):
+    """Camera FLIR A70 real, via PySpin."""
+
+    def __init__(self):
+        super().__init__()
+        import PySpin  # so existe no container; importado aqui para permitir --sem-camera no PC
+        self.PySpin = PySpin
+        self.system = PySpin.System.GetInstance()
+        self.cam_list = self.system.GetCameras()
+        if self.cam_list.GetSize() == 0:
+            self.cam_list.Clear()
+            self.system.ReleaseInstance()
+            raise RuntimeError("Nenhuma camera FLIR encontrada (rede? outra aplicacao usando a camera?)")
+        self.cam = self.cam_list.GetByIndex(0)
+        self.cam.Init()
+        self._configurar()
+
+    def _configurar(self):
+        P = self.PySpin
+        nm = self.cam.GetNodeMap()
+
+        def enum(nome, entrada):
+            p = P.CEnumerationPtr(nm.GetNode(nome))
+            if P.IsAvailable(p) and P.IsWritable(p):
+                p.SetIntValue(p.GetEntryByName(entrada).GetValue())
+                print("%s -> %s" % (nome, entrada))
+
+        enum("PixelFormat", "Mono16")
+        enum("IRFormat", "TemperatureLinear10mK")
+        enum("PixelFormat", "Mono16")  # a A70 pode resetar o PixelFormat ao mudar o IRFormat
+        enum("AcquisitionMode", "Continuous")
+        if config.PACOTE_GEV:
+            p = P.CIntegerPtr(nm.GetNode("GevSCPSPacketSize"))
+            if P.IsWritable(p):
+                p.SetValue(int(config.PACOTE_GEV))
+                print("GevSCPSPacketSize ->", p.GetValue())
+        try:
+            r = P.CBooleanPtr(self.cam.GetTLStreamNodeMap().GetNode("StreamPacketResendEnable"))
+            if P.IsWritable(r):
+                r.SetValue(True)
+                print("StreamPacketResendEnable -> True")
+        except Exception as e:
+            print("Aviso resend:", e)
+
+    def iniciar(self):
+        self.cam.BeginAcquisition()
+        super().iniciar()
+        print("Camera adquirindo.")
+
+    def _loop(self):
+        P = self.PySpin
+        while not self._parar.is_set():
+            try:
+                im = self.cam.GetNextImage(1000)
+            except P.SpinnakerException:
+                continue  # timeout sem frame
+            try:
+                if im.IsIncomplete():
+                    self.incompletos += 1
+                    continue
+                if not self._deve_salvar():
+                    continue
+                self._salvar(im.GetNDArray().copy())
+            finally:
+                im.Release()
+
+    def encerrar(self):
+        super().encerrar()
+        try:
+            if self.cam.IsStreaming():
+                self.cam.EndAcquisition()
+            self.cam.DeInit()
+        except Exception as e:
+            print("Aviso ao encerrar camera:", e)
+        del self.cam
+        self.cam_list.Clear()
+        self.system.ReleaseInstance()
+
+
+class GravadorFalso(_GravadorBase):
+    """Camera sintetica 640x480: cena ~25 C com um ponto quente que cresce com o tempo."""
+
+    def iniciar(self):
+        print("[camera falsa] gerando frames sinteticos.")
+        super().iniciar()
+
+    def _loop(self):
+        yy, xx = np.mgrid[0:480, 0:640]
+        rng = np.random.default_rng(0)
+        t_ini = time.monotonic()
+        while not self._parar.is_set():
+            time.sleep(0.1)
+            if not self._deve_salvar():
+                continue
+            t = time.monotonic() - t_ini
+            quente = 15.0 * (1 - np.exp(-t / 20.0)) * np.exp(-(((xx - 400) ** 2 + (yy - 200) ** 2) / (2 * 40.0 ** 2)))
+            celsius = 25.0 + quente + rng.normal(0, 0.05, (480, 640))
+            raw = np.clip((celsius + 273.15) * 100.0, 0, 65535).astype(np.uint16)
+            self._salvar(raw)

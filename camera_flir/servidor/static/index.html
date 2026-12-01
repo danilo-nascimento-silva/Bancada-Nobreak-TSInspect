@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bancada térmica</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--tx:#1b1f24;--mut:#667085;--bd:#dde1e7;--ac:#2563eb;--ok:#15803d;--ko:#b91c1c;--wa:#b45309;--sel:#eef3ff}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1318;--card:#171c23;--tx:#e6e9ee;--mut:#8b95a5;--bd:#2a313b;--ac:#6ea0ff;--ok:#4ade80;--ko:#f87171;--wa:#fbbf24;--sel:#1d2a44}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--bd);background:var(--card);position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0;flex:1}
+main{max-width:1100px;margin:0 auto;padding:16px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:16px}
+.card h2{font-size:14px;margin:0 0 12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+label{display:block;font-size:12px;color:var(--mut);margin-bottom:4px}
+select,input{width:100%;padding:8px 10px;border:1px solid var(--bd);border-radius:7px;background:var(--bg);color:var(--tx);font:inherit}
+button{padding:9px 16px;border:0;border-radius:7px;background:var(--ac);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button.sec{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+button.ko{background:var(--ko)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.chip{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:600;border:1px solid var(--bd)}
+.ok{color:var(--ok);border-color:var(--ok)}.ko{color:var(--ko);border-color:var(--ko)}.wa{color:var(--wa);border-color:var(--wa)}.mu{color:var(--mut)}
+.steps{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:10px 0}
+.step{padding:6px 4px;text-align:center;border:1px solid var(--bd);border-radius:6px;font-size:12px;color:var(--mut)}
+.step.on{background:var(--ac);color:#fff;border-color:var(--ac)}.step.done{color:var(--ok);border-color:var(--ok)}
+.bar{height:8px;background:var(--bd);border-radius:4px;overflow:hidden}.bar>div{height:100%;background:var(--ac);width:0;transition:width .5s}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px}
+.kv div{background:var(--bg);border-radius:7px;padding:8px 10px}.kv b{display:block;font-size:18px}.kv span{font-size:12px;color:var(--mut)}
+pre{background:var(--bg);border-radius:7px;padding:10px;max-height:200px;overflow:auto;font-size:12px;margin:12px 0 0;white-space:pre-wrap}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:7px 8px;text-align:left;border-bottom:1px solid var(--bd);white-space:nowrap}
+th{color:var(--mut);font-weight:600}
+.scroll{overflow-x:auto}
+tr.lin{cursor:pointer}tr.lin:hover,tr.sel{background:var(--sel)}
+.det{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:14px}
+img{max-width:100%;border-radius:8px;border:1px solid var(--bd);display:block}
+canvas{width:100%;height:220px;display:block}
+.err{color:var(--ko);margin-top:8px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header><h1>Bancada térmica &middot; gerente de testes</h1><span id="chipEstado" class="chip mu">ocioso</span></header>
+<main>
+
+<section class="card">
+  <h2>Novo ensaio</h2>
+  <div class="row">
+    <div><label for="selReceita">Receita</label><select id="selReceita"></select></div>
+    <div><label for="inPlaca">Placa (identificação)</label><input id="inPlaca" placeholder="ex.: P07" maxlength="30"></div>
+    <div><label for="selEsp">ESP32</label><select id="selEsp"><option value="simulado">Simulado</option><option value="uart">Real (UART)</option></select></div>
+    <div><label for="selCam">Câmera</label><select id="selCam"><option value="real">Real (FLIR A70)</option><option value="falsa">Sintética (teste)</option></select></div>
+  </div>
+  <p id="descReceita" class="mu" style="margin:10px 0 0"></p>
+  <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
+    <button id="btIniciar">Iniciar ensaio</button>
+    <button id="btCancelar" class="ko hide">Cancelar ensaio</button>
+  </div>
+  <div id="msg" class="err"></div>
+</section>
+
+<section class="card" id="cardAndamento">
+  <h2>Andamento</h2>
+  <div id="fase" style="font-weight:600">Nenhum ensaio em andamento.</div>
+  <div class="steps" id="steps"></div>
+  <div class="bar"><div id="prog"></div></div>
+  <div class="kv" id="kv"></div>
+  <pre id="log" class="hide"></pre>
+</section>
+
+<section class="card">
+  <h2>Histórico</h2>
+  <div class="scroll"><table id="tbHist"><thead><tr><th>Início</th><th>Ensaio</th><th>Placa</th><th>Receita</th><th>ESP32</th><th>Resultado</th><th>Veredito</th><th>Frames</th></tr></thead><tbody></tbody></table></div>
+  <div id="detalhe" class="hide">
+    <h2 style="margin-top:18px" id="detTitulo"></h2>
+    <div id="detVered"></div>
+    <div class="det">
+      <div><label>Imagem <span id="detImgInfo"></span></label><img id="detImg" alt="frame">
+        <input type="range" id="slFrame" min="0" max="0" value="0" style="margin-top:8px"></div>
+      <div><label>Temperatura ao longo do ensaio (máx. e média da cena)</label><canvas id="cv"></canvas></div>
+    </div>
+    <h2 style="margin-top:18px">Critérios</h2><div class="scroll"><table id="tbCrit"></table></div>
+    <h2 style="margin-top:18px">Características por etapa</h2><div class="scroll"><table id="tbFeat"></table></div>
+  </div>
+</section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const NOMES_FASE={ocioso:'Ocioso',iniciando:'Iniciando…',configurando:'Configurando o ESP32…',pre_roll:'Pré-roll: gravando a placa fria',rodando:'Ensaio em andamento',pos_roll:'Pós-roll: gravando após o fim',analisando:'Analisando…',concluido:'Concluído',erro:'Erro'};
+let receitas=[],selecionado=null,ultimoOcupado=false,serie=[],eventos=[];
+
+async function api(url,opt){const r=await fetch(url,opt);const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.erro||r.statusText);return j}
+const fmtDur=s=>s==null?'—':(s>=60?Math.floor(s/60)+' min '+Math.round(s%60)+' s':Math.round(s)+' s');
+const chipVer=v=>{const m={aprovado:['ok','Aprovado'],reprovado:['ko','Reprovado'],sem_criterios:['mu','Sem critérios'],nao_concluido:['wa','Não concluído'],sem_dados:['wa','Sem dados'],erro_analise:['ko','Erro na análise']}[v]||['mu',v||'—'];return `<span class="chip ${m[0]}">${esc(m[1])}</span>`};
+
+async function carregarReceitas(){
+  receitas=await api('/api/receitas');const s=$('selReceita');s.innerHTML='';
+  receitas.forEach(r=>{const o=document.createElement('option');o.value=r.nome;o.textContent=r.nome+(r.erros.length?' (inválida)':'');s.appendChild(o)});mostrarDesc()}
+function mostrarDesc(){const r=receitas.find(x=>x.nome===$('selReceita').value);
+  $('descReceita').textContent=!r?'':(r.erros.length?'Erros: '+r.erros.join('; '):`${r.descricao||''}  ·  duração ${fmtDur(r.duracao_s)}  ·  ${r.n_rois} ROI(s), ${r.n_criterios} critério(s)`)}
+$('selReceita').onchange=mostrarDesc;
+
+$('btIniciar').onclick=async()=>{$('msg').textContent='';
+  try{await api('/api/iniciar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({receita:$('selReceita').value,placa:$('inPlaca').value,esp32:$('selEsp').value,camera:$('selCam').value})});atualizar()}
+  catch(e){$('msg').textContent=e.message}};
+$('btCancelar').onclick=async()=>{if(confirm('Cancelar o ensaio? O ESP32 receberá STOP.')){await api('/api/cancelar',{method:'POST'});atualizar()}};
+
+function desenharEtapas(e){const w=$('steps');if(!w.children.length){for(let i=0;i<6;i++){const d=document.createElement('div');d.className='step';d.textContent='Etapa '+i;w.appendChild(d)}}
+  const at=(e.fase==='rodando'||e.fase==='pos_roll'||e.fase==='analisando'||e.fase==='concluido')&&e.etapa!=null?e.etapa:-1;
+  [...w.children].forEach((d,i)=>{d.className='step'+(e.fase==='rodando'&&i===at?' on':'')+((i<at||(e.fase!=='rodando'&&at>=0&&e.resultado==='TEST_FINISHED'))?' done':'')})}
+
+async function atualizar(){
+  let e;try{e=await api('/api/estado')}catch(x){$('chipEstado').textContent='sem conexão';$('chipEstado').className='chip ko';return}
+  const oc=e.ocupado;$('btIniciar').disabled=oc;$('btCancelar').classList.toggle('hide',!oc);$('btCancelar').disabled=e.cancelando;
+  const ch=$('chipEstado');ch.textContent=oc?(e.cancelando?'cancelando…':'em ensaio'):'ocioso';ch.className='chip '+(oc?'wa':'mu');
+  let t=NOMES_FASE[e.fase]||e.fase;if(e.receita)t+=` — ${e.receita}`+(e.placa?` / placa ${e.placa}`:'');
+  $('fase').textContent=oc||e.fase!=='ocioso'?t:'Nenhum ensaio em andamento.';
+  desenharEtapas(e);
+  const pct=e.decorrido_s!=null&&e.duracao_prevista_s?Math.min(100,e.decorrido_s/e.duracao_prevista_s*100):0;
+  $('prog').style.width=(oc?pct:(e.fase==='concluido'?100:0))+'%';
+  const kv=[];if(e.frame){kv.push(['Câmera mín/méd/máx',`${e.frame.tmin_c} / ${e.frame.tmedia_c} / ${e.frame.tmax_c} °C`]);kv.push(['Frames salvos',e.frames_salvos])}
+  if(e.telemetria){const q=e.telemetria;kv.push(['Relés rede / carga',`${q.rele_rede?'ON':'off'} / ${q.rele_carga?'ON':'off'}`]);kv.push(['Vin / Vout',`${q.vin_v??'—'} / ${q.vout_v??'—'} V`]);kv.push(['Vbat',`${q.vbat_v??'—'} V`])}
+  if(oc||e.fase==='concluido'){kv.push(['Decorrido',fmtDur(e.decorrido_s)+' de '+fmtDur(e.duracao_prevista_s)])}
+  if(e.fase==='concluido'){kv.push(['Resultado',e.resultado||'—']);}
+  $('kv').innerHTML=kv.map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')+(e.fase==='concluido'?`<div><span>Veredito</span><b>${chipVer(e.veredito)}</b></div>`:'');
+  const lg=$('log');lg.classList.toggle('hide',!e.log.length);lg.textContent=e.log.join('\n');lg.scrollTop=lg.scrollHeight;
+  if(e.erro){$('fase').innerHTML='<span class="err">Erro: '+esc(e.erro)+'</span>'}
+  if(ultimoOcupado&&!oc)carregarHistorico();ultimoOcupado=oc}
+
+async function carregarHistorico(){
+  const l=await api('/api/ensaios');const tb=$('tbHist').tBodies[0];
+  tb.innerHTML=l.map(x=>`<tr class="lin ${x.nome===selecionado?'sel':''}" data-n="${esc(x.nome)}"><td>${esc((x.inicio||'').replace('T',' '))}</td><td>${esc(x.test_id||x.nome)}</td><td>${esc(x.placa||'—')}</td><td>${esc(x.receita||'—')}</td><td>${esc(x.esp32||'—')}</td><td>${esc(x.resultado||'—')}</td><td>${chipVer(x.veredito)}</td><td>${esc(x.frames??'—')}</td></tr>`).join('')||'<tr><td colspan="8" class="mu">Nenhum ensaio gravado ainda.</td></tr>';
+  [...tb.querySelectorAll('tr.lin')].forEach(tr=>tr.onclick=()=>abrir(tr.dataset.n))}
+
+function tabela(el,cols,linhas){el.innerHTML='<thead><tr>'+cols.map(c=>`<th>${esc(c[1])}</th>`).join('')+'</tr></thead><tbody>'+(linhas.length?linhas.map(l=>'<tr>'+cols.map(c=>`<td>${esc(l[c[0]])}</td>`).join('')+'</tr>').join(''):`<tr><td colspan="${cols.length}" class="mu">sem dados</td></tr>`)+'</tbody>'}
+
+async function abrir(nome){selecionado=nome;carregarHistorico();
+  const d=await api('/api/ensaios/'+encodeURIComponent(nome));const m=d.metadados||{};
+  $('detalhe').classList.remove('hide');$('detTitulo').textContent=nome;
+  $('detVered').innerHTML=`${chipVer(m.veredito)} &nbsp; <span class="mu">ESP32: ${esc(m.esp32||'—')} · câmera: ${esc(m.camera||'—')} · emissividade ${esc(m.emissividade??'—')} · distância ${esc(m.distancia_m??'—')} m · ${esc(m.frames_salvos??'—')} frames (${esc(m.frames_incompletos??0)} incompletos)</span>`;
+  const cr=(d.resultado&&d.resultado.criterios)||[];
+  tabela($('tbCrit'),[['roi','ROI'],['etapa','Etapa'],['metrica','Métrica'],['min','Mín'],['max','Máx'],['valor','Valor medido'],['status','Status']],cr.map(c=>({...c,status:c.ok?'OK':'FALHOU'})));
+  tabela($('tbFeat'),[['roi','ROI'],['etapa','Etapa'],['n_frames','Frames'],['tmax_c','Tmáx °C'],['tmedia_c','Tméd °C'],['dt_baseline_c','ΔT baseline'],['dtmax_pixel_c','ΔT máx pixel'],['taxa_c_min','Taxa °C/min'],['area_quente_px','Área quente px']],d.features||[]);
+  serie=d.serie||[];eventos=d.eventos||[];const sl=$('slFrame');sl.max=Math.max(0,serie.length-1);sl.value=Math.max(0,serie.length-1);mostrarFrame();desenharGrafico()}
+
+function mostrarFrame(){if(!selecionado||!serie.length){$('detImg').removeAttribute('src');return}
+  const i=+$('slFrame').value;const f=serie[i];$('detImgInfo').textContent=`#${f.n} · t=${(f.t_ms/1000).toFixed(1)} s · ${f.tmin_c}–${f.tmax_c} °C`;
+  $('detImg').src=`/api/ensaios/${encodeURIComponent(selecionado)}/imagem/${f.n}?t=${Date.now()}`}
+$('slFrame').oninput=()=>{mostrarFrame();desenharGrafico()};
+
+function desenharGrafico(){const cv=$('cv'),dpr=window.devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;
+  const g=cv.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);if(!serie.length)return;
+  const cs=getComputedStyle(document.body),mut=cs.getPropertyValue('--mut'),ac=cs.getPropertyValue('--ac'),ko=cs.getPropertyValue('--ko'),bd=cs.getPropertyValue('--bd');
+  const P={l:42,r:10,t:10,b:24},ts=serie.map(s=>+s.t_ms/1000),mx=serie.map(s=>+s.tmax_c),md=serie.map(s=>+s.tmedia_c);
+  const x0=Math.min(...ts),x1=Math.max(...ts),y0=Math.floor(Math.min(...md)-1),y1=Math.ceil(Math.max(...mx)+1);
+  const X=t=>P.l+(t-x0)/(x1-x0||1)*(W-P.l-P.r),Y=v=>H-P.b-(v-y0)/(y1-y0||1)*(H-P.t-P.b);
+  g.strokeStyle=bd;g.fillStyle=mut;g.font='11px system-ui';g.lineWidth=1;
+  for(let k=0;k<=4;k++){const v=y0+(y1-y0)*k/4;g.beginPath();g.moveTo(P.l,Y(v));g.lineTo(W-P.r,Y(v));g.stroke();g.fillText(v.toFixed(1),4,Y(v)+4)}
+  for(let k=0;k<=4;k++){const t=x0+(x1-x0)*k/4;g.fillText(t.toFixed(0)+' s',X(t)-12,H-6)}
+  eventos.filter(e=>e.evento==='STEP_STARTED'||e.evento==='TEST_STARTED'||e.evento==='TEST_FINISHED').forEach(e=>{const x=X(+e.t_ms/1000);g.strokeStyle=mut;g.setLineDash([3,3]);g.beginPath();g.moveTo(x,P.t);g.lineTo(x,H-P.b);g.stroke();g.setLineDash([]);if(e.evento!=='TEST_FINISHED')g.fillText('E'+e.etapa,x+3,P.t+10)});
+  const linha=(v,c)=>{g.strokeStyle=c;g.lineWidth=2;g.beginPath();v.forEach((y,i)=>i?g.lineTo(X(ts[i]),Y(y)):g.moveTo(X(ts[i]),Y(y)));g.stroke()};
+  linha(md,ac);linha(mx,ko);
+  const i=+$('slFrame').value;g.fillStyle=cs.getPropertyValue('--tx');g.beginPath();g.arc(X(ts[i]),Y(mx[i]),4,0,7);g.fill();
+  g.fillStyle=ko;g.fillText('máx',W-P.r-60,P.t+12);g.fillStyle=ac;g.fillText('média',W-P.r-34,P.t+12)}
+window.addEventListener('resize',desenharGrafico);
+
+(async()=>{await carregarReceitas();await carregarHistorico();atualizar();setInterval(atualizar,1000);setInterval(carregarHistorico,15000)})();
+</script>
+</body>
+</html>

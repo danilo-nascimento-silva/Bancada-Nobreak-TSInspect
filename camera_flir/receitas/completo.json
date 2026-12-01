@@ -1,0 +1,16 @@
+{
+  "nome": "completo",
+  "descricao": "Receita real da bancada: 125 s. Etapas: 0 baseline, 1 rede sem carga, 2 rede com carga, 3 bateria com carga, 4 rede restaurada com carga, 5 rede sem carga final. ROIs e limites sao EXEMPLOS: ajuste para a sua placa.",
+  "etapas_ms": [5000, 10000, 40000, 40000, 20000, 10000],
+  "telemetria_ms": 1000,
+  "camera": {"intervalo_s": 1.0, "pre_roll_s": 10, "pos_roll_s": 30, "emissividade": 0.95, "distancia_m": 0.30},
+  "limiar_ponto_quente_c": 5.0,
+  "rois": {
+    "placa_toda": [0, 0, 640, 480]
+  },
+  "criterios": [
+    {"roi": "placa_toda", "etapa": "todas", "metrica": "tmax_c", "max": 85.0},
+    {"roi": "placa_toda", "etapa": 3, "metrica": "taxa_c_min", "max": 8.0},
+    {"roi": "placa_toda", "etapa": "todas", "metrica": "area_quente_px", "max": 2000}
+  ]
+}

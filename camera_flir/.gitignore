@@ -1,0 +1,5 @@
+# Pacotes da Teledyne (baixar do site) e gravacoes: ficam fora do git
+sdk/
+ensaios/
+__pycache__/
+*.pyc

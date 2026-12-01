@@ -1,0 +1,41 @@
+x-comum: &comum
+  build: .
+  image: flir_ensaio:arm64
+  network_mode: host        # descoberta GigE por broadcast
+  privileged: true          # acesso a rede da camera e a UART
+  devices:
+    - /dev/serial0:/dev/serial0   # UART do ESP32 (GPIO14/15)
+  volumes:
+    - ./ensaios:/ensaios
+    # codigo e receitas montados do host: editar nao exige rebuild
+    - ./ensaio:/app/ensaio:ro
+    - ./modos:/app/modos:ro
+    - ./servidor:/app/servidor:ro
+    - ./receitas:/app/receitas:ro
+  environment:
+    PORTA_UART: "${PORTA_UART:-/dev/serial0}"
+    BAUD: "${BAUD:-115200}"
+    SAIDA: /ensaios
+    PORTA_WEB: "${PORTA_WEB:-8000}"
+    # usados so pelos modos de linha de comando SEM --receita:
+    TEST_ID: "${TEST_ID:-TEST_005}"
+    TEMPOS_MS: "${TEMPOS_MS:-[1000,1000,2000,2000,1000,1000]}"
+    TELEMETRIA_MS: "${TELEMETRIA_MS:-1000}"
+    FRAME_INTERVALO_S: "${FRAME_INTERVALO_S:-1.0}"
+    PRE_ROLL_S: "${PRE_ROLL_S:-5}"
+    POS_ROLL_S: "${POS_ROLL_S:-10}"
+    FLIR_PACKET_SIZE: "${FLIR_PACKET_SIZE:-}"   # opcional, ex. 1400 sem jumbo
+
+services:
+  # Gerente de testes (pagina web em http://<ip-do-pi>:8000). Fica ligado; a camera so e aberta durante um ensaio.
+  gerente:
+    <<: *comum
+    container_name: flir_gerente
+    command: ["python3.10", "-u", "-m", "servidor.app"]
+    restart: unless-stopped
+
+  # Execucao pontual por linha de comando (so_camera, ensaio_simulado, ensaio_completo)
+  ensaio:
+    <<: *comum
+    container_name: flir_ensaio
+    restart: "no"

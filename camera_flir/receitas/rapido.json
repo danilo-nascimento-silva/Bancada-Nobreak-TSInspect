@@ -1,0 +1,12 @@
+{
+  "nome": "rapido",
+  "descricao": "Teste rapido de 8 s para validar o fluxo (simulado ou real). Criterios de exemplo na cena inteira.",
+  "etapas_ms": [1000, 1000, 2000, 2000, 1000, 1000],
+  "telemetria_ms": 1000,
+  "camera": {"intervalo_s": 0.5, "pre_roll_s": 3, "pos_roll_s": 3, "emissividade": 0.95, "distancia_m": 0.30},
+  "limiar_ponto_quente_c": 5.0,
+  "rois": {},
+  "criterios": [
+    {"roi": "cena", "etapa": "todas", "metrica": "tmax_c", "max": 60.0}
+  ]
+}
