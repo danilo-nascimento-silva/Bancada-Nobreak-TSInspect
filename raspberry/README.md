@@ -1,8 +1,38 @@
-# Página de resultados
+# Painel e resultados
+
+## Painel de operação
+
+Opera o ensaio, mostra estado, relés, porta, emergência e medições ao vivo, e abre os ensaios salvos. Precisa do pyserial e da [ligação pela UART](../PROTOCOLO_UART.md).
+
+> ⚠️ **Iniciar um ensaio energiza a bancada.** O botão **PARAR** é software e não substitui a emergência. Os comandos e o heartbeat ainda estão em teste na bancada.
+
+```bash
+python3 raspberry/painel.py
+```
+
+| Onde | Endereço | O que pode |
+|---|---|---|
+| Tela da bancada (navegador do próprio Raspberry) | `http://localhost:8080` | Iniciar, parar, acompanhar e ver resultados |
+| Outro aparelho na mesma rede | `http://IP_DO_RASPBERRY:8080` | Acompanhar, ver resultados e **parar** |
+
+- Na tela da bancada, use o endereço com `localhost`. Pelo IP, o painel trata o acesso como de rede e não permite iniciar.
+- **Não há senha.** Qualquer pessoa na rede pode ver, parar um ensaio e adicionar um CSV. Não exponha à internet. Para bloquear a rede: `--host 127.0.0.1`.
+- Acesso remoto à área de trabalho (VNC) ou um túnel SSH contam como a tela da bancada e **permitem iniciar de longe**.
+- Antes de iniciar, o painel pede para confirmar que você está junto à bancada.
+- **Fechar o navegador não para o ensaio.** Encerrar o `painel.py` ou perder a UART para, em cerca de 3 s, um ensaio iniciado pelo Raspberry (veja as [regras](../PROTOCOLO_UART.md#regras)).
+- PARAR vale para qualquer ensaio. No desligamento ele não faz nada, e não desliga o carregador fora do modo manual.
+- Retomar após a pausa pela porta e rearmar a emergência são feitos no Monitor Serial.
+- As medições ao vivo só chegam durante o ensaio. Os eventos listados são os recebidos desde que o `painel.py` foi aberto.
+- Ensaios iniciados no Monitor Serial também aparecem e têm o CSV salvo.
+- Só um programa pode usar a porta serial: não rode junto com `controlar.py` nem `receber_uart.py`.
+
+## Página de resultados
 
 Mostra em gráficos o CSV gerado pelo firmware (opção `5`). Roda no Raspberry Pi só com o Python 3: não precisa de internet nem de bibliotecas extras.
 
-## Executar
+### Executar sem o painel
+
+O `painel.py` já inclui esta página. Para só ver resultados, sem pyserial e sem a UART, use o `servidor.py`. Os dois usam a porta 8080: rode um de cada vez.
 
 ```bash
 cd raspberry
@@ -40,6 +70,8 @@ Os ensaios ficam em `raspberry/dados/`, um CSV por ensaio, e nunca são sobrescr
 - Transferências mais rápidas que o intervalo entre amostras não aparecem.
 
 ## Iniciar junto com o Raspberry
+
+Para o painel, use `painel.py` no `ExecStart`. O usuário precisa estar no grupo `dialout`. Com o painel rodando como serviço, pare-o (`sudo systemctl stop bancada`) antes de usar `controlar.py` ou `receber_uart.py`. O exemplo abaixo é o da página de resultados.
 
 Crie `/etc/systemd/system/bancada.service`, trocando o usuário e o caminho:
 

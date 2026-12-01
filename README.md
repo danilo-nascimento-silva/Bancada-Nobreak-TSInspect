@@ -190,7 +190,7 @@ As colunas `ent_ok`, `sai_ok` e `bat_ok` valem `1` com leitura válida e `0` sem
 
 Os eventos e as medições do ensaio também saem pela UART (GPIO 17), em JSON. No Raspberry, `python3 raspberry/receber_uart.py` mostra os dados e salva o CSV de cada ensaio automaticamente.
 
-Para comandar, use `python3 raspberry/controlar.py --rapido`. **O início energiza a bancada.** Num ensaio iniciado pelo Raspberry, o ESP32 para se ficar 3 s sem mensagem dele; isso não substitui a emergência. Retomar após a pausa e rearmar continuam no Monitor Serial. **Os comandos ainda não foram testados na bancada.** Ligação, aviso de isolação, regras e formato em [PROTOCOLO_UART.md](PROTOCOLO_UART.md).
+Para operar pelo navegador, use o [painel](raspberry/README.md#painel-de-operação): `python3 raspberry/painel.py`. Pelo terminal, use `python3 raspberry/controlar.py --rapido`. **O início energiza a bancada.** Num ensaio iniciado pelo Raspberry, o ESP32 para se ficar 3 s sem mensagem dele; isso não substitui a emergência. Retomar após a pausa e rearmar continuam no Monitor Serial. **Os comandos ainda não foram testados na bancada.** Ligação, aviso de isolação, regras e formato em [PROTOCOLO_UART.md](PROTOCOLO_UART.md).
 
 ### Ver os gráficos
 
@@ -208,7 +208,7 @@ No Raspberry Pi, use `python3`. Abra `http://localhost:8080`. Mais detalhes em [
 |---|---|
 | `Teste_Hardware/` | Firmware da bancada, incluindo emergência, porta e fita de LED |
 | `libraries/` | Bibliotecas usadas |
-| `raspberry/` | Recepção e comando pela UART e página de gráficos dos resultados |
+| `raspberry/` | Painel web, recepção e comando pela UART e página de gráficos dos resultados |
 | `PROTOCOLO_UART.md` | Comunicação com o Raspberry |
 | `PINAGEM.md` | Relação de IOs para o desenho do circuito |
 | `teste_ina/` | Varredura I²C e identificação do INA226 |

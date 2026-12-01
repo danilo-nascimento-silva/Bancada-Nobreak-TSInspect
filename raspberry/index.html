@@ -65,6 +65,7 @@ th:first-child, td:first-child { text-align: left; }
 <body>
 <main>
   <h1>Resultados da bancada de nobreak</h1>
+  <p class="nao-imprime" id="voltar" hidden><a href="/">&larr; Voltar ao painel de operação</a></p>
 
   <div class="linha nao-imprime">
     <label>Ensaio salvo<select id="lista"></select></label>
@@ -118,6 +119,8 @@ const PAINEIS = [
   { titulo: "Corrente da bateria (A); positiva = descarga", dec: 3, vao: 1, zero: true, series: [BAT("bat_A")] },
 ];
 const $ = id => document.getElementById(id);
+// O link so existe quando a pagina e aberta pelo painel.py
+$("voltar").hidden = location.pathname !== "/resultados";
 const NS = "http://www.w3.org/2000/svg";
 let todas = [], linhas = [], nomeAtual = "", csvAtual = "", desenhos = [];
 

@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel da bancada de nobreak</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light;
+  --fundo: #f3f3f1; --sup: #fcfcfb; --tx1: #0b0b0b; --tx2: #52514e;
+  --grade: #e4e3df; --eixo: #b5b3ac;
+  --azul: #2a78d6; --verde: #137a54; --amarelo: #8a5a00; --vermelho: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --fundo: #111110; --sup: #1a1a19; --tx1: #f0efec; --tx2: #c3c2b7;
+    --grade: #2e2e2b; --eixo: #5c5b56;
+    --azul: #6aa9ee; --verde: #45c796; --amarelo: #e5ad33; --vermelho: #ff8a80;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fundo); color: var(--tx1); font: 15px/1.4 system-ui, sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 10px 12px 24px; }
+h1 { font-size: 18px; margin: 0; }
+h2 { font-size: 14px; margin: 0 0 8px; color: var(--tx2); }
+button, select, input { font: inherit; color: inherit; background: var(--sup); border: 1px solid var(--eixo); border-radius: 6px; padding: 10px 12px; min-height: 44px; }
+button { cursor: pointer; font-weight: 600; }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 3px solid var(--azul); outline-offset: 2px; }
+a { color: var(--azul); }
+label { color: var(--tx2); font-size: 13px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.topo { position: sticky; top: 0; z-index: 2; background: var(--fundo); padding: 8px 0; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+#parar { background: #b3261e; border-color: #b3261e; color: #fff; font-size: 20px; padding: 10px 34px; min-height: 56px; }
+.cartao { background: var(--sup); border: 1px solid var(--grade); border-radius: 8px; padding: 12px; margin-top: 10px; min-width: 0; }
+#estado { font-size: 28px; font-weight: 700; }
+#estado[data-cor="azul"] { color: var(--azul); }
+#estado[data-cor="verde"] { color: var(--verde); }
+#estado[data-cor="amarelo"] { color: var(--amarelo); }
+#estado[data-cor="vermelho"] { color: var(--vermelho); }
+#detalhe { color: var(--tx2); }
+.alerta { border: 2px solid var(--vermelho); color: var(--vermelho); font-weight: 600; }
+.etapas { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-top: 10px; }
+.etapas div { border: 1px solid var(--grade); border-radius: 5px; padding: 5px 4px; font-size: 11px; text-align: center; color: var(--tx2); }
+.etapas div.feita { border-color: var(--verde); }
+.etapas div.atual { background: var(--azul); border-color: var(--azul); color: var(--sup); font-weight: 700; }
+.grade3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.grade3 .cartao { margin-top: 10px; }
+.valor { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.menor { color: var(--tx2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.fichas { display: flex; flex-wrap: wrap; gap: 6px; }
+.ficha { border: 1px solid var(--eixo); border-radius: 20px; padding: 5px 12px; font-size: 13px; }
+.ficha.ligado { border-color: var(--azul); color: var(--azul); font-weight: 700; }
+.ficha.bom { border-color: var(--verde); color: var(--verde); }
+.ficha.ruim { border-color: var(--vermelho); color: var(--vermelho); font-weight: 700; }
+.linha { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+#personalizado { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+#personalizado input { width: 100%; }
+#eventos { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; font-size: 13px; }
+#eventos li { padding: 4px 0; border-bottom: 1px solid var(--grade); }
+#eventos li.grave { color: var(--vermelho); font-weight: 600; }
+dialog { background: var(--sup); color: var(--tx1); border: 2px solid var(--vermelho); border-radius: 10px; max-width: 440px; width: calc(100% - 24px); }
+dialog::backdrop { background: #0009; }
+dialog .marca { flex-direction: row; align-items: center; gap: 10px; color: var(--tx1); font-size: 15px; margin: 12px 0; }
+dialog input[type=checkbox] { min-height: 0; width: 26px; height: 26px; flex: none; }
+.rodape { color: var(--tx2); font-size: 12px; margin-top: 12px; }
+[hidden] { display: none !important; }
+@media (max-width: 640px) {
+  .grade3 { grid-template-columns: minmax(0, 1fr); }
+  .etapas { grid-template-columns: repeat(3, 1fr); }
+  #personalizado { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="topo">
+    <div>
+      <h1>Bancada de nobreak</h1>
+      <a href="/resultados">Resultados salvos</a>
+    </div>
+    <button id="parar">PARAR</button>
+  </div>
+
+  <section class="cartao alerta" id="alerta" role="alert" hidden></section>
+
+  <section class="cartao" aria-live="polite">
+    <div id="estado">Conectando...</div>
+    <div id="detalhe"></div>
+    <div class="etapas" id="etapas"></div>
+    <p id="resultado" hidden><a id="verResultado">Ver os gráficos deste ensaio</a></p>
+  </section>
+
+  <div class="grade3" id="medidas"></div>
+
+  <section class="cartao">
+    <h2>Relés (comando do ESP32) e segurança</h2>
+    <div class="fichas" id="fichas"></div>
+  </section>
+
+  <section class="cartao" id="inicio" hidden>
+    <h2>Novo ensaio</h2>
+    <div class="linha">
+      <label>Tempos
+        <select id="modo">
+          <option value="rapido">Rápido (8 s)</option>
+          <option value="padrao">Padrão (125 s)</option>
+          <option value="outro">Personalizado</option>
+        </select>
+      </label>
+      <label>Identificação (opcional)<input id="rotulo" maxlength="40" placeholder="placa-01"></label>
+      <button id="iniciar" disabled>Iniciar ensaio...</button>
+    </div>
+    <div id="personalizado" hidden></div>
+    <p class="menor" id="bloqueio" role="status"></p>
+  </section>
+  <section class="cartao menor" id="soVer" hidden>Acesso pela rede: você pode acompanhar, ver os resultados e parar. Para iniciar, use a tela da bancada em <b>http://localhost:8080</b>.</section>
+
+  <section class="cartao">
+    <h2>Eventos desde que o painel foi aberto no Raspberry</h2>
+    <ul id="eventos"></ul>
+  </section>
+
+  <p class="rodape">PARAR é um comando por software: <b>não substitui o botão de emergência</b>. Relés desligados não garantem a bancada desenergizada. Retomar após a pausa pela porta e rearmar a emergência são feitos no Monitor Serial.</p>
+</main>
+
+<dialog id="confirma">
+  <h2>O ensaio vai ENERGIZAR a bancada</h2>
+  <p id="resumo"></p>
+  <label class="marca"><input type="checkbox" id="ciente">Estou junto à bancada e ninguém está mexendo nela.</label>
+  <div class="linha">
+    <button id="cancelar">Cancelar</button>
+    <button id="confirmar" disabled>Iniciar agora</button>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+const PRESETS = { rapido: [1, 1, 2, 2, 1, 1], padrao: [5, 10, 40, 40, 20, 10] };
+const ETAPAS = ["Estabilização", "Rede sem carga", "Rede com carga", "Bateria com carga", "Rede restaurada", "Final sem carga"];
+const ESTADOS = {
+  IDLE: ["Pronta", "verde", "Nenhum ensaio em andamento."],
+  CONFIGURED: ["Aguardando no Monitor Serial", "amarelo", "Há uma confirmação pendente no Monitor Serial."],
+  MANUAL: ["Modo manual", "amarelo", "Operação pelo Monitor Serial."],
+  STARTING: ["Preparando", "azul", "Pode haver uma espera de até 30 s do carregador; depois o ESP32 liga o nobreak."],
+  RUNNING: ["Em ensaio", "azul", ""],
+  STOPPING: ["Desligando", "azul", "Rede e carga desligadas; desligando o nobreak."],
+  PAUSED: ["Pausado: porta aberta", "amarelo", "Feche a porta e envie c no Monitor Serial, ou toque em PARAR para encerrar."],
+  EMERGENCY: ["EMERGÊNCIA", "vermelho", "Solte o botão e envie r no Monitor Serial."],
+};
+const EVENTOS = {
+  TEST_STARTED: "Ensaio iniciado", STEP_STARTED: "Etapa iniciada", TEST_STOPPING: "Desligando",
+  TEST_PAUSED: "Pausado pela porta", TEST_RESUMED: "Retomado",
+  TEST_FINISHED: "Ensaio concluído (não significa placa aprovada)", TEST_ABORTED: "Ensaio interrompido",
+  EMERGENCY: "PARADA DE EMERGÊNCIA", DOOR_OPENED: "Porta aberta", DOOR_CLOSED: "Porta fechada",
+  OUTPUT_NOT_DETECTED: "Saída não detectada após ligar", SHUTDOWN_PULSE_SKIPPED: "Sem saída: botão do nobreak não acionado",
+  OUTPUT_STILL_ON: "ATENÇÃO: saída ainda energizada. Confirme com multímetro",
+  LINK_LOST: "ESP32 ficou sem comunicação e parou o ensaio",
+};
+const GRAVES = ["EMERGENCY", "OUTPUT_STILL_ON", "LINK_LOST"];
+const $ = id => document.getElementById(id);
+let dados = null, enviando = false, erroInicio = "";
+
+function el(pai, tag, texto, classe) {
+  const e = document.createElement(tag);
+  if (texto !== undefined) e.textContent = texto;
+  if (classe) e.className = classe;
+  pai.appendChild(e);
+  return e;
+}
+
+for (let i = 0; i < 6; i++) {
+  const campo = el($("personalizado"), "label", `Etapa ${i + 1} (s)`);
+  const entrada = el(campo, "input");
+  Object.assign(entrada, { type: "number", min: 1, max: 900, step: 1, value: PRESETS.padrao[i], id: "t" + i, title: ETAPAS[i] });
+}
+
+function tempos() {
+  const modo = $("modo").value;
+  return PRESETS[modo] || ETAPAS.map((_, i) => Number($("t" + i).value));
+}
+function temposValidos(t) {
+  return t.every(v => Number.isInteger(v) && v >= 1) && t.reduce((a, b) => a + b, 0) <= 900;
+}
+
+function medida(titulo, g) {
+  const caixa = el($("medidas"), "section", undefined, "cartao");
+  el(caixa, "h2", titulo);
+  if (!g || !g.valid) {
+    el(caixa, "div", "—", "valor");
+    el(caixa, "div", g ? "sem leitura" : "medições só durante o ensaio", "menor");
+    return;
+  }
+  el(caixa, "div", `${g.voltage_v.toFixed(1)} V   ${g.current_a.toFixed(2)} A`, "valor");
+  let resto = `${g.power_w.toFixed(1)} W`;
+  if (g.frequency_hz !== undefined) resto += ` · ${g.frequency_hz.toFixed(1)} Hz · FP ${g.power_factor.toFixed(2)}`;
+  else {
+    resto += g.current_a > 0.05 ? " · descarregando" : g.current_a < -0.05 ? " · carregando" : " · repouso";
+    if (g.overflow) resto += " · OVERFLOW";
+  }
+  el(caixa, "div", resto, "menor");
+}
+
+function ficha(texto, classe) { el($("fichas"), "span", texto, "ficha " + (classe || "")); }
+
+function desenhar() {
+  const s = dados && dados.status;
+  let titulo, cor, detalhe;
+  if (!dados) [titulo, cor, detalhe] = ["Sem contato com o painel", "vermelho", "Não há como ver nem parar por aqui. Verifique a bancada no local."];
+  else if (!s) [titulo, cor, detalhe] = ["ESP32 sem comunicação", "vermelho", dados.erro_porta || "Verifique alimentação, fios e porta serial. Se houver um ensaio, confira a bancada no local."];
+  else [titulo, cor, detalhe] = ESTADOS[s.state] || [s.state, "amarelo", ""];
+  if (s && s.state === "RUNNING") detalhe = `Etapa ${s.step + 1} de 6: ${ETAPAS[s.step]}` + (dados.medidas ? ` · ${(dados.medidas.test_ms / 1000).toFixed(0)} s` : "");
+  if (dados && dados.parando) detalhe = "Enviando PARAR... " + detalhe;
+  $("estado").textContent = titulo;
+  $("estado").dataset.cor = cor;
+  $("detalhe").textContent = detalhe;
+
+  $("etapas").replaceChildren();
+  if (s && dados.ativo) ETAPAS.forEach((nome, i) => {
+    const classe = s.state === "STARTING" ? "" : i < s.step ? "feita" : i === s.step && s.state !== "STOPPING" ? "atual" : "";
+    el($("etapas"), "div", `${i + 1}. ${nome}`, classe);
+  });
+
+  const csv = dados && !dados.ativo && dados.ultimo_csv;
+  $("resultado").hidden = !csv;
+  if (csv) $("verResultado").href = "/resultados#" + encodeURIComponent(csv);
+
+  $("medidas").replaceChildren();
+  const m = dados && dados.medidas;
+  medida("Entrada AC", m && m.input_ac);
+  medida("Saída AC", m && m.output_ac);
+  medida("Bateria", m && m.battery);
+
+  $("fichas").replaceChildren();
+  if (!s) ficha("Sem dados do ESP32", "ruim");
+  else {
+    const r = s.relays;
+    for (const [nome, ligado] of [["Rede", r.grid], ["Carga", r.load], ["Bateria", r.battery], ["Botão", r.button], ["Carregador", r.charger]])
+      if (ligado !== undefined) ficha(`${nome}: ${ligado ? "LIGADO" : "desligado"}`, ligado ? "ligado" : "");
+    ficha(s.safety.door_closed ? "Porta fechada" : "PORTA ABERTA", s.safety.door_closed ? "bom" : "ruim");
+    ficha(s.safety.emergency ? "EMERGÊNCIA ACIONADA" : "Emergência solta", s.safety.emergency ? "ruim" : "bom");
+  }
+
+  // Alertas: STOP sem confirmacao, ou evento grave do ensaio mais recente
+  let alerta = dados && dados.aviso_stop;
+  if (!alerta && dados) {
+    for (const e of dados.eventos) {
+      if (GRAVES.includes(e.evento)) { alerta = `${e.hora} — ${EVENTOS[e.evento]}`; break; }
+      if (e.evento === "TEST_STARTED") break;
+    }
+  }
+  $("alerta").hidden = !alerta;
+  if (alerta && $("alerta").textContent !== alerta) $("alerta").textContent = alerta;
+
+  $("eventos").replaceChildren();
+  for (const e of dados ? dados.eventos : [])
+    el($("eventos"), "li", `${e.hora}  ${EVENTOS[e.evento] || e.evento}` + (e.evento === "STEP_STARTED" ? ` ${e.etapa + 1}` : ""),
+       GRAVES.includes(e.evento) ? "grave" : "");
+
+  $("inicio").hidden = !(dados && dados.local);
+  $("soVer").hidden = !(dados && !dados.local);
+  const bloqueio = !dados ? "Sem contato com o painel." : dados.bloqueio || (temposValidos(tempos()) ? "" : "Tempos inválidos: inteiros a partir de 1 s, soma de até 900 s.");
+  $("iniciar").disabled = enviando || !!bloqueio;
+  $("bloqueio").textContent = erroInicio || bloqueio;
+  if ($("confirma").open && bloqueio) $("confirma").close();
+}
+
+async function enviar(url, corpo) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(25000) });
+  if (!r.ok) throw new Error((await r.json()).erro || r.statusText);
+}
+
+$("parar").onclick = async () => {
+  erroInicio = "";
+  if ($("confirma").open) $("confirma").close();
+  try { await enviar("/api/parar", {}); }
+  catch (e) { alert("O comando PARAR não foi entregue: " + e.message + "\nVerifique a bancada no local."); }
+};
+$("modo").onchange = () => { $("personalizado").hidden = $("modo").value !== "outro"; erroInicio = ""; desenhar(); };
+$("personalizado").oninput = () => { erroInicio = ""; desenhar(); };
+$("iniciar").onclick = () => {
+  const t = tempos();
+  erroInicio = "";
+  $("resumo").textContent = `Tempos das 6 etapas: ${t.join(" · ")} s (total ${t.reduce((a, b) => a + b, 0)} s, mais ligar e desligar o nobreak).`;
+  $("ciente").checked = false;
+  $("confirmar").disabled = true;
+  $("confirma").showModal();
+};
+$("ciente").onchange = () => { $("confirmar").disabled = !$("ciente").checked; };
+$("cancelar").onclick = () => $("confirma").close();
+$("confirmar").onclick = async () => {
+  $("confirma").close();
+  enviando = true;
+  desenhar();
+  try { await enviar("/api/iniciar", { confirmo: true, tempos: tempos(), rotulo: $("rotulo").value }); }
+  catch (e) { erroInicio = "Não iniciado: " + e.message; }
+  enviando = false;
+};
+
+async function atualizar() {
+  try {
+    const r = await fetch("/api/estado", { signal: AbortSignal.timeout(3000) });
+    if (!r.ok) throw new Error();
+    dados = await r.json();
+  } catch (_) { dados = null; }
+  desenhar();
+  setTimeout(atualizar, 700);
+}
+atualizar();
+</script>
+</body>
+</html>
