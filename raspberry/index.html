@@ -160,6 +160,9 @@ function extrairCSV(texto) {
   return saida.join("\n") + "\n";
 }
 
+// Acima disso a leitura e impossivel para esta bancada (PZEM: 260 V, 100 A; INA226: 20 A)
+const LIMITE_LEITURA = { V: 300, A: 100, W: 30000, Hz: 70 };
+
 function analisar(csv) {
   const ls = csv.trim().split(/\r?\n/), cols = ls[0].split(",");
   return ls.slice(1).map((l, n) => {
@@ -170,9 +173,13 @@ function analisar(csv) {
       o[k] = c[i].trim() === "" ? null : Number(c[i]);
       if (Number.isNaN(o[k])) throw new Error("Linha " + (n + 2) + " com valor inválido.");
     });
-    // Zeros gravados sem leitura valida nao entram em medias, minimos e maximos
-    for (const s of ["ent", "sai", "bat"])
-      if (o[s + "_ok"] === 0) COLUNAS.forEach(k => { if (k.startsWith(s + "_")) o[k] = null; });
+    // Zeros gravados sem leitura valida nao entram em medias, minimos e maximos.
+    // Leitura impossivel (ex.: um quadro corrompido do PZEM) e tratada como sem leitura.
+    for (const s of ["ent", "sai", "bat"]) {
+      const absurda = COLUNAS.some(k => k.startsWith(s + "_") && Math.abs(o[k]) > (LIMITE_LEITURA[k.slice(s.length + 1)] ?? Infinity));
+      if (o[s + "_ok"] === 0 || absurda)
+        COLUNAS.forEach(k => { if (k.startsWith(s + "_")) o[k] = null; });
+    }
     o.evento = o.evento || 0;
     o.t = o.tempo_ms / 1000;
     return o;
