@@ -79,8 +79,6 @@ class Servico:
         except FileNotFoundError:
             raise ValueError("produto inexistente: %s" % produto)
         r["etapas_ms"] = tempos_ms
-        if sum(tempos_ms) <= 60000:      # ensaio curto: mais imagens por etapa
-            r["camera"]["intervalo_s"] = min(r["camera"]["intervalo_s"], 0.5)
         with self.lock:
             if self.sessao:
                 raise Ocupada("a camera ainda esta em outra gravacao")
@@ -261,6 +259,11 @@ class Servico:
                 s.fase = "analisando"
                 s.registro.fechar()
                 s.registro = None
+            try:    # a que fase/etapa cada imagem pertence (frames_etapas.csv)
+                resumo = analise.rotular_frames(s.pasta)
+                s.meta["etapas"], s.meta["frames_por_fase"] = resumo["etapas"], resumo["fases"]
+            except Exception as e:
+                print("Aviso: nao foi possivel rotular as imagens por etapa:", e)
             s.meta.update(fim=datetime.now().isoformat(timespec="seconds"), resultado=resultado,
                           frames_salvos=s.gravador.n, frames_incompletos=s.gravador.incompletos,
                           frames_descartados=s.gravador.descartados, falha_camera=falha)

@@ -129,11 +129,12 @@ Para definir ROIs, grave com `so_camera` e abra a imagem no histórico (as ROIs 
 | Arquivo | Conteúdo |
 |---|---|
 | `frames/frame_<n>_<t_ms>.png` | PNG 16 bits, valores brutos. `celsius = raw / 100 − 273,15` |
-| `frames.csv` | n, arquivo, t_ms, tmin/tmedia/tmax (°C) |
+| `frames.csv` | n, arquivo, t_ms, tmin/tmedia/tmax (°C): 1 imagem por segundo |
+| `frames_etapas.csv` | a que fase pertence cada imagem: `referencia`, `etapa` (com o número e o nome), `transicao` ou `pos` |
 | `eventos.csv` | eventos do firmware (`TEST_STARTED`, `STEP_STARTED`, `TEST_PAUSED`...) |
 | `telemetria.csv` | estado, etapa, relés, Vin/Vout/Vbat |
 | `features.csv`, `resultado.json` | características por região e etapa, e os critérios (só em ensaio completo) |
-| `metadados.json` | receita, placa, resultado, veredito, imagens salvas, incompletas e descartadas |
+| `metadados.json` | receita, produto, placa, resultado, veredito, imagens salvas, incompletas e descartadas, e `etapas` (início, fim e nº de imagens de cada etapa) |
 
 `t_ms` é o relógio da gravação, o mesmo em todos os CSVs. A referência da placa fria são as imagens anteriores ao
 `TEST_STARTED`. Cada etapa vai do `STEP_STARTED` ao evento que a encerra: ligar e desligar o nobreak e as pausas

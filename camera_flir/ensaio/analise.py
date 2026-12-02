@@ -51,6 +51,54 @@ def intervalos_etapas(eventos):
     return [(etapa, ini, fim) for etapa, (ini, fim) in sorted(trechos.items())]
 
 
+NOMES_ETAPA = ["Estabilizacao inicial", "Rede sem carga", "Rede com carga", "Bateria com carga",
+               "Rede restaurada com carga", "Rede sem carga final"]
+FIM_DO_ENSAIO = ("TEST_FINISHED", "TEST_ABORTED")
+
+
+def rotular_frames(pasta):
+    """Diz a que fase do ensaio cada imagem pertence. Grava frames_etapas.csv e devolve o resumo.
+
+    fase: referencia (placa fria, antes do START), etapa (dentro de uma etapa; coluna etapa 0..5),
+    transicao (ligando/desligando o nobreak ou pausa) e pos (depois do fim do ensaio).
+    """
+    frames = _ler_csv(os.path.join(pasta, "frames.csv"))
+    eventos = _ler_csv(os.path.join(pasta, "eventos.csv"))
+    t_start = next((int(e["t_ms"]) for e in eventos if e["evento"] == "TEST_STARTED"), None)
+    t_fim = next((int(e["t_ms"]) for e in reversed(eventos) if e["evento"] in FIM_DO_ENSAIO), None)
+    try:
+        etapas = intervalos_etapas(eventos)
+    except SemDados:
+        etapas = []
+    linhas = []
+    for f in frames:
+        t = int(f["t_ms"])
+        fase, etapa = "transicao", ""
+        if t_start is None or t < t_start:
+            fase = "referencia"
+        elif t_fim is not None and t >= t_fim:
+            fase = "pos"
+        else:
+            for et, ti, tf in etapas:
+                if ti <= t < tf:
+                    fase, etapa = "etapa", et
+                    break
+        linhas.append({"n": f["n"], "arquivo": f["arquivo"], "t_ms": t, "fase": fase, "etapa": etapa,
+                       "nome_etapa": NOMES_ETAPA[etapa] if etapa != "" and etapa < len(NOMES_ETAPA) else ""})
+    with open(os.path.join(pasta, "frames_etapas.csv"), "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=["n", "arquivo", "t_ms", "fase", "etapa", "nome_etapa"])
+        w.writeheader()
+        w.writerows(linhas)
+    resumo = {"fases": {}, "etapas": []}
+    for l in linhas:
+        resumo["fases"][l["fase"]] = resumo["fases"].get(l["fase"], 0) + 1
+    for et, ti, tf in etapas:
+        n = [l for l in linhas if l["etapa"] == et]
+        resumo["etapas"].append({"etapa": et, "nome": NOMES_ETAPA[et] if et < len(NOMES_ETAPA) else "",
+                                 "t_ini_ms": ti, "t_fim_ms": tf, "frames": len(n)})
+    return resumo
+
+
 def calcular_features(pasta, rois=None, limiar=5.0):
     """Lista de dicts (uma linha por ROI x etapa). rois: {nome: [x0,y0,x1,y1]}; padrao = cena inteira."""
     frames = _ler_csv(os.path.join(pasta, "frames.csv"))
