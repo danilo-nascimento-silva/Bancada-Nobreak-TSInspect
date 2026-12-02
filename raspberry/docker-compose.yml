@@ -1,0 +1,19 @@
+# Painel da bancada. Sobe sozinho quando o Pi liga (restart: unless-stopped).
+#   docker compose up -d --build      # primeira vez / mudou o Dockerfile
+#   docker compose restart painel     # depois de atualizar o codigo (git pull)
+#   docker compose logs -f painel
+# A camera continua no compose de ~/flir_ensaio (servico flir_gerente, porta 8000).
+services:
+  painel:
+    build: .
+    image: bancada_painel:latest
+    container_name: bancada_painel
+    network_mode: host            # pagina em :8080; a camera e acessada em 127.0.0.1:8000 (rotas so locais)
+    restart: unless-stopped
+    stop_grace_period: 10s
+    devices:
+      - "${SERIAL:-/dev/ttyAMA0}:/dev/ttyAMA0"    # UART do ESP32 (so este processo pode usa-la)
+    volumes:
+      - .:/app:ro                 # codigo: atualizar nao exige rebuild
+      - ./dados:/app/dados        # CSVs dos ensaios
+    command: ["python3", "-u", "painel.py", "--serial", "/dev/ttyAMA0"]

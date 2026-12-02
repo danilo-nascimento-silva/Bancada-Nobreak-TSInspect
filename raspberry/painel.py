@@ -26,6 +26,7 @@ import argparse
 import json
 import queue
 import re
+import signal
 import threading
 import time
 from collections import deque
@@ -618,6 +619,9 @@ def main():
     ap.add_argument("--serial", default="/dev/ttyAMA0", help="porta serial do ESP32")
     ap.add_argument("--camera", default="http://127.0.0.1:8000", help="servico da camera termica")
     args = ap.parse_args()
+
+    # docker stop envia SIGTERM: tratar como Ctrl+C para encerrar do mesmo jeito
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
 
     servidor.DADOS.mkdir(exist_ok=True)
     http = criar_servidor(None, args.host, args.porta)

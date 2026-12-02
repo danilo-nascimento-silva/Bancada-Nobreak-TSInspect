@@ -125,3 +125,19 @@ Para acesso pela rede, acrescente `--host 0.0.0.0` ao fim de `ExecStart`. Depois
 sudo systemctl daemon-reload
 sudo systemctl enable --now bancada
 ```
+
+## Painel em contêiner (sobe com o Pi)
+
+O painel pode rodar no Docker, como a câmera. Ele reinicia sozinho quando o Pi liga (`restart: unless-stopped`).
+
+```
+cd ~/Bancada-Nobreak-TSInspect/raspberry
+docker compose up -d --build      # primeira vez
+docker compose restart painel     # depois de git pull (o código é montado do host)
+docker compose logs -f painel
+```
+
+- A UART (`/dev/ttyAMA0`) é passada ao contêiner; só ele pode usá-la. Pare o painel antigo (`~/reinicia.sh` / `python3 painel.py`) antes de subir o contêiner.
+- Usa a rede do host, então a câmera (`flir_gerente`, porta 8000) continua em `127.0.0.1:8000` e as rotas só locais seguem valendo.
+- Os CSVs ficam em `raspberry/dados` (volume).
+- A rede da câmera (eth0 link-local) é do sistema, não do Docker: rode uma vez `sh cria_flir_permanente.sh` para que ela volte sozinha depois de reiniciar.
