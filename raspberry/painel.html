@@ -82,6 +82,7 @@ dialog input[type=checkbox] { min-height: 0; width: 26px; height: 26px; flex: no
     <div>
       <h1>Bancada de nobreak</h1>
       <a href="/resultados">Resultados salvos</a>
+      <a href="/produtos" id="linkProdutos" hidden>· Produtos e regiões térmicas</a>
     </div>
     <button id="parar">PARAR</button>
   </div>
@@ -121,6 +122,9 @@ dialog input[type=checkbox] { min-height: 0; width: 26px; height: 26px; flex: no
           <option value="padrao">Padrão (125 s)</option>
           <option value="outro">Personalizado</option>
         </select>
+      </label>
+      <label id="campoProduto">Produto (perfil térmico)
+        <select id="produto"><option value="">Sem perfil: só grava</option></select>
       </label>
       <label>Identificação (opcional)<input id="rotulo" maxlength="40" placeholder="placa-01"></label>
       <button id="iniciar" disabled>Iniciar ensaio...</button>
@@ -246,6 +250,7 @@ function desenharCamera() {
   else if (c.gravando) texto = { pos_roll: "Gravando após o fim do ensaio...", analisando: "Analisando..." }[c.fase] || "Gravando.";
   else if (t && t.veredito) texto = `Última análise térmica: ${VEREDITOS[t.veredito] || t.veredito}.` + (t.falha ? ` (${t.falha})` : "");
   else texto = c.servico_ok ? "Serviço da câmera respondendo. A imagem aparece quando um ensaio começa." : `Câmera indisponível: ${c.erro}`;
+  if (c && c.gravando && t && t.produto) texto += ` Perfil: ${t.produto}.`;
   if (c && c.gravando && c.frame) texto += ` Máx. ${c.frame.tmax_c.toFixed(1)} °C · média ${c.frame.tmedia_c.toFixed(1)} °C (cena inteira, medição não validada).`;
   $("cameraTexto").textContent = texto;
 
@@ -330,6 +335,8 @@ function desenhar() {
        GRAVES.includes(e.evento) ? "grave" : "");
 
   $("inicio").hidden = !(dados && dados.local);
+  $("linkProdutos").hidden = !(dados && dados.local);
+  $("campoProduto").hidden = $("semCamera").checked;
   $("soVer").hidden = !(dados && !dados.local);
   const semCamera = $("semCamera").checked;
   const bloqueio = !dados ? "Sem contato com o painel." : dados.bloqueio || (!semCamera && dados.bloqueio_camera) || (temposValidos(tempos()) ? "" : "Tempos inválidos: inteiros a partir de 1 s, soma de até 900 s.");
@@ -356,7 +363,9 @@ $("personalizado").oninput = () => { erroInicio = ""; desenhar(); };
 $("iniciar").onclick = () => {
   const t = tempos();
   erroInicio = "";
-  $("resumo").textContent = `Tempos das 6 etapas: ${t.join(" · ")} s (total ${t.reduce((a, b) => a + b, 0)} s, mais ligar e desligar o nobreak).`;
+  const prod = $("produto").selectedOptions[0];
+  $("resumo").textContent = `Tempos das 6 etapas: ${t.join(" · ")} s (total ${t.reduce((a, b) => a + b, 0)} s, mais ligar e desligar o nobreak).` +
+    ($("semCamera").checked ? "" : ` Perfil térmico: ${prod && prod.value ? prod.textContent : "nenhum (só grava)"}.`);
   $("ciente").checked = false;
   $("cienteSemCamera").checked = false;
   $("linhaSemCamera").hidden = !$("semCamera").checked;
@@ -374,6 +383,7 @@ $("confirmar").onclick = async () => {
   desenhar();
   const semCamera = $("semCamera").checked;
   try { await enviar("/api/iniciar", { confirmo: true, tempos: tempos(), rotulo: $("rotulo").value,
+                                       produto: $("produto").value || null,
                                        sem_camera: semCamera, confirmo_sem_camera: semCamera && $("cienteSemCamera").checked }); }
   catch (e) { erroInicio = "Não iniciado: " + e.message; }
   enviando = false;
@@ -397,6 +407,24 @@ $("confirmarRearme").onclick = async () => {
   rearmando = false;
 };
 
+let produtosEm = 0, assinaturaProdutos = "";
+async function carregarProdutos() {
+  if (!(dados && dados.local) || Date.now() - produtosEm < 10000) return;
+  produtosEm = Date.now();
+  try {
+    const r = await fetch("/api/produtos", { signal: AbortSignal.timeout(3000) });
+    if (!r.ok) return;
+    const lista = await r.json(), atual = $("produto").value || localStorage.getItem("produto") || "";
+    const assinatura = JSON.stringify(lista.map(p => [p.id, p.nome, p.n_rois, p.erros.length]));
+    if (assinatura === assinaturaProdutos) return;   // nao refaz a lista com o menu aberto
+    assinaturaProdutos = assinatura;
+    $("produto").replaceChildren(new Option("Sem perfil: só grava", ""));
+    for (const p of lista) if (!p.erros.length) $("produto").add(new Option(`${p.nome} (${p.n_rois} regiões)`, p.id));
+    $("produto").value = [...$("produto").options].some(o => o.value === atual) ? atual : "";
+  } catch (_) {}
+}
+$("produto").onchange = () => localStorage.setItem("produto", $("produto").value);
+
 async function atualizar() {
   try {
     const r = await fetch("/api/estado", { signal: AbortSignal.timeout(3000) });
@@ -404,6 +432,7 @@ async function atualizar() {
     dados = await r.json();
   } catch (_) { dados = null; }
   desenhar();
+  carregarProdutos();
   setTimeout(atualizar, 700);
 }
 atualizar();

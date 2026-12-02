@@ -13,7 +13,8 @@ que manda a câmera gravar e repassa a ela os eventos e as medições do ensaio.
 camera_flir/                 -> no Pi: ~/flir_ensaio
 ├── Dockerfile, docker-compose.yml
 ├── sdk/                     pacotes Spinnaker/PySpin ARM64 (baixados da Teledyne; fora do git)
-├── receitas/                painel.json: usada nos ensaios do painel; as outras são exemplos
+├── receitas/                painel.json: usada nos ensaios do painel sem produto; as outras são exemplos
+├── produtos/                um perfil por produto (regiões e critérios), gravado pelo editor do painel
 ├── ensaio/                  biblioteca (roda no container)
 │   ├── camera.py            captura e validação das imagens
 │   ├── sessao.py            gravação comandada pelo painel
@@ -38,7 +39,7 @@ docker compose up -d gerente    # fica ligado; reinicia sozinho com o Pi
 
 | Endereço | Quem acessa | Para quê |
 |---|---|---|
-| `/api/camera/*` | **só o próprio Pi** (localhost) | O painel inicia, alimenta e encerra a gravação |
+| `/api/camera/*` | **só o próprio Pi** (localhost) | O painel inicia, alimenta e encerra a gravação, mostra a pré-visualização e edita os produtos |
 | `http://IP_DO_PI:8000` | rede, sem senha | Histórico das gravações: imagens, temperatura e critérios |
 
 A câmera só fica aberta durante uma gravação, uma de cada vez. Sem contato do painel por **20 s**, o serviço
@@ -46,6 +47,19 @@ encerra a gravação sozinho; há também um limite de 1 h por gravação, inclu
 
 `CAMERA_FALSA=1 docker compose up -d gerente` usa uma câmera sintética, para testar o fluxo sem a FLIR.
 **Não use em um ensaio de verdade:** a imagem é inventada. As gravações ficam com `"camera": "falsa"`.
+
+## Produtos (regiões e critérios)
+
+Cada produto tem um perfil: as regiões (ROIs) desenhadas na imagem e os critérios de temperatura por região e
+etapa. Ele é criado na tela da bancada, em `http://localhost:8080/produtos`, desenhando as regiões sobre a imagem
+ao vivo da câmera. Os perfis ficam em `produtos/<nome>.json` (no Pi: `~/flir_ensaio/produtos/`) e podem ser
+guardados no git. No painel, o produto é escolhido antes de iniciar o ensaio; sem produto, o ensaio só grava e mede.
+
+- As regiões são em pixels da imagem de 640x480. Se a câmera ou a placa mudarem de posição, desenhe de novo.
+- A câmera abre para a pré-visualização só enquanto a página de produtos está aberta e fecha em cerca de 12 s sem pedidos.
+- O perfil guarda emissividade e distância, mas **elas ainda não são aplicadas na câmera**.
+- Os tempos das etapas não fazem parte do perfil: vêm do painel, a cada ensaio.
+- O nome do produto e as regiões ficam registrados no `metadados.json` de cada gravação.
 
 ## O que acontece num ensaio
 

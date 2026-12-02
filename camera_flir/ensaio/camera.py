@@ -20,6 +20,7 @@ from . import config
 
 # Imagens logo apos abrir a camera podem vir zeradas ou ser de uma captura anterior
 DESCARTE_INICIAL = 30
+INTERVALO_VIVO_S = 0.25      # pre-visualizacao: ate 4 imagens por segundo
 TEMP_MIN_C, TEMP_MAX_C = -40.0, 700.0    # fora disto a imagem nao e uma leitura valida
 
 
@@ -47,6 +48,8 @@ class _GravadorBase:
         self.intervalo_s = config.FRAME_INTERVALO_S   # segundos entre frames salvos (0 = todos)
         self.ultimo = None                            # {"t_ms","tmin_c","tmedia_c","tmax_c"} do ultimo frame salvo
         self._ultimo = -1e9
+        self.vivo = None                              # (frame bruto, instante) mais recente, gravando ou nao
+        self._t_vivo = -1e9
         self._csv = None
         self._w = None
         self._lock = threading.Lock()
@@ -101,6 +104,18 @@ class _GravadorBase:
                 self._csv.close()
                 self._csv = None
         print("Gravacao encerrada: %d frames, %d incompletos descartados." % (self.n, self.incompletos))
+
+    def _quer_vivo(self):
+        return time.monotonic() - self._t_vivo >= INTERVALO_VIVO_S
+
+    def _guardar_vivo(self, raw):
+        """Guarda o frame para a pre-visualizacao (nao grava nada)."""
+        self._t_vivo = time.monotonic()
+        if frame_valido(raw):
+            self.vivo = (raw, self._t_vivo)
+
+    def idade_vivo_s(self):
+        return None if self.vivo is None else time.monotonic() - self.vivo[1]
 
     def _deve_salvar(self):
         with self._lock:
@@ -198,9 +213,14 @@ class Gravador(_GravadorBase):
                 if descartar:
                     descartar -= 1
                     continue
-                if not self._deve_salvar():
+                salvar, vivo = self._deve_salvar(), self._quer_vivo()
+                if not (salvar or vivo):
                     continue
-                self._salvar(im.GetNDArray().copy())
+                raw = im.GetNDArray().copy()
+                if vivo:
+                    self._guardar_vivo(raw)
+                if salvar:
+                    self._salvar(raw)
             finally:
                 im.Release()
 
@@ -230,10 +250,14 @@ class GravadorFalso(_GravadorBase):
         t_ini = time.monotonic()
         while not self._parar.is_set():
             time.sleep(0.1)
-            if not self._deve_salvar():
+            salvar, vivo = self._deve_salvar(), self._quer_vivo()
+            if not (salvar or vivo):
                 continue
             t = time.monotonic() - t_ini
             quente = 15.0 * (1 - np.exp(-t / 20.0)) * np.exp(-(((xx - 400) ** 2 + (yy - 200) ** 2) / (2 * 40.0 ** 2)))
             celsius = 25.0 + quente + rng.normal(0, 0.05, (480, 640))
             raw = np.clip((celsius + 273.15) * 100.0, 0, 65535).astype(np.uint16)
-            self._salvar(raw)
+            if vivo:
+                self._guardar_vivo(raw)
+            if salvar:
+                self._salvar(raw)

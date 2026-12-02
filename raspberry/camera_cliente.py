@@ -7,6 +7,7 @@ import json
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 PRAZO_ABRIR_S = 25.0     # abrir a camera e salvar a primeira imagem
@@ -57,8 +58,9 @@ class ClienteCamera:
     def estado(self):
         return self._json("/api/camera/estado")
 
-    def iniciar(self, placa, tempos_ms):
-        r = self._json("/api/camera/iniciar", {"placa": placa, "tempos_ms": tempos_ms}, PRAZO_ABRIR_S)
+    def iniciar(self, placa, tempos_ms, produto=None):
+        r = self._json("/api/camera/iniciar", {"placa": placa, "tempos_ms": tempos_ms, "produto": produto},
+                       PRAZO_ABRIR_S)
         if not isinstance(r.get("sessao"), str) or not isinstance(r.get("pre_roll_s"), (int, float)):
             raise CameraErro("resposta inválida do serviço da câmera")
         return r
@@ -71,6 +73,21 @@ class ClienteCamera:
 
     def imagem(self):
         return self._ler("/api/camera/imagem")
+
+    def previa(self):
+        return self._ler("/api/camera/previa")
+
+    def produtos(self):
+        return json.loads(self._ler("/api/camera/produtos"))
+
+    def produto(self, ident):
+        return self._json("/api/camera/produtos/" + urllib.parse.quote(ident, safe=""))
+
+    def salvar_produto(self, dados):
+        return self._json("/api/camera/produtos", dados)
+
+    def apagar_produto(self, ident):
+        return self._json("/api/camera/produtos/" + urllib.parse.quote(ident, safe="") + "/apagar", {})
 
 
 class Termica:
@@ -94,9 +111,9 @@ class Termica:
         self.ultimo_contato = time.monotonic()
         self.proximo = 0.0
 
-    def abrir(self, placa, tempos_ms):
+    def abrir(self, placa, tempos_ms, produto=None):
         """Abre a camera e comeca a gravar. Demora; levanta CameraErro."""
-        resposta = self.cliente.iniciar(placa, tempos_ms)
+        resposta = self.cliente.iniciar(placa, tempos_ms, produto)
         with self.trava:
             self._limpar()
             self.sessao = resposta["sessao"]

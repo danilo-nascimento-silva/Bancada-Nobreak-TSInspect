@@ -25,6 +25,7 @@ Precisa do pyserial. Nao rode junto com controlar.py nem receber_uart.py.
 import argparse
 import json
 import queue
+import re
 import threading
 import time
 from collections import deque
@@ -47,6 +48,8 @@ ESPERA_PEDIDO = 20.0
 SEM_FIM_APOS = 8.0       # ensaio parado sem evento final: encerra a gravacao
 MARCA_SEM_TERMICA = "sem-termica"
 TOTAL_MAX_S = 900
+NOME_PRODUTO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+TAMANHO_PRODUTO = 30000
 ENDERECOS_LOCAIS = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 NOMES_LOCAIS = ("localhost", "127.0.0.1", "::1")
 
@@ -244,7 +247,7 @@ class Painel:
         if not e or not e.get("csv") or not e.get("sessao"):
             return
         try:
-            marca = {k: e.get(k) for k in ("sessao", "veredito", "falha")}
+            marca = {k: e.get(k) for k in ("sessao", "veredito", "falha", "produto")}
             (servidor.DADOS / e["csv"]).with_suffix(".termica.json").write_text(
                 json.dumps(marca, ensure_ascii=False), encoding="utf-8")
         except OSError as erro:
@@ -303,15 +306,16 @@ class Painel:
         self.parar()
         self.aviso_camera = f"A câmera falhou ({motivo}). O painel mandou PARAR. Verifique a bancada."
 
-    def _preparar_camera(self, tempos, rotulo, paradas):
+    def _preparar_camera(self, tempos, rotulo, paradas, produto=None):
         """Grava a referencia da placa fria antes do START. Devolve o motivo da recusa."""
         self.preparo = {"fase": "abrindo", "ate": None}
         try:
-            resposta = self.termica.abrir(rotulo, [t * 1000 for t in tempos])
+            resposta = self.termica.abrir(rotulo, [t * 1000 for t in tempos], produto)
         except CameraErro as erro:
             return f"Câmera: {erro}. Ensaio bloqueado."
         with self.trava:
             self.ensaio = {"modo": "com", "sessao": resposta["sessao"], "falha": None, "veredito": None,
+                           "produto": resposta.get("produto"),
                            "csv": None, "aguardando": False, "iniciado": False, "encerrado": False}
         ensaio = self.ensaio
         fim = time.monotonic() + resposta["pre_roll_s"]
@@ -354,7 +358,7 @@ class Painel:
                     "parando": bool(self.parar_ate), "aviso_stop": self.aviso_stop,
                     "aviso_camera": self.aviso_camera, "camera": self._retrato_camera(),
                     "preparo": self._retrato_preparo(),
-                    "termica": {k: self.ensaio.get(k) for k in ("modo", "sessao", "falha", "veredito")}
+                    "termica": {k: self.ensaio.get(k) for k in ("modo", "sessao", "falha", "veredito", "produto")}
                     if self.ensaio else None}
 
     def _retrato_camera(self):
@@ -400,7 +404,7 @@ class Painel:
             return "Parada em andamento."
         return None
 
-    def iniciar(self, tempos, rotulo, sem_camera=False):
+    def iniciar(self, tempos, rotulo, sem_camera=False, produto=None):
         """Devolve None se o ensaio comecou, ou o motivo da recusa."""
         if not self.trava_inicio.acquire(blocking=False):
             return "Já há um início em andamento."
@@ -416,7 +420,7 @@ class Painel:
                     self.ensaio = {"modo": "sem", "sessao": None, "falha": None, "veredito": None,
                                    "csv": None, "aguardando": False, "iniciado": False, "encerrado": False}
             else:
-                motivo = self._preparar_camera(tempos, rotulo, paradas)
+                motivo = self._preparar_camera(tempos, rotulo, paradas, produto)
                 if motivo:
                     self._desistir_da_camera()
                     return motivo
@@ -499,6 +503,10 @@ class PaginaPainel(servidor.Pagina):
             retrato["bloqueio"] = self.painel.motivo_para_nao_iniciar()
             retrato["bloqueio_camera"] = self.painel.motivo_da_camera()
             self.json(200, retrato)
+        elif rota == "/produtos":
+            self.responder(200, (servidor.PASTA / "produtos.html").read_bytes(), "text/html; charset=utf-8")
+        elif rota in ("/api/camera/previa", "/api/produtos") or rota.startswith("/api/produtos/"):
+            self.produtos_get(rota)
         elif rota == "/api/camera/imagem":
             # Repassa a imagem: o servico da camera so atende o proprio Raspberry
             try:
@@ -510,9 +518,47 @@ class PaginaPainel(servidor.Pagina):
         else:
             super().do_GET()
 
+    def produtos_get(self, rota):
+        """Editor de produtos e previa: so na tela da bancada. Repassa ao servico da camera."""
+        if not self.local():
+            return self.json(403, {"erro": "Só na tela da bancada (localhost)."})
+        cliente = self.painel.termica.cliente if self.painel.termica else None
+        if cliente is None:
+            return self.json(503, {"erro": "Painel aberto sem câmera."})
+        try:
+            if rota == "/api/camera/previa":
+                return self.responder(200, cliente.previa(), "image/jpeg")
+            if rota == "/api/produtos":
+                return self.json(200, cliente.produtos())
+            ident = rota[len("/api/produtos/"):]
+            if not NOME_PRODUTO.fullmatch(ident):
+                return self.json(400, {"erro": "Produto inválido."})
+            return self.json(200, cliente.produto(ident))
+        except CameraErro as erro:
+            self.json(erro.codigo if erro.codigo in (400, 404, 502, 503) else 502, {"erro": str(erro), "abrindo": erro.codigo == 503})
+
+    def produtos_post(self, rota, corpo):
+        if not self.local():
+            return self.json(403, {"erro": "Só é possível alterar produtos pela tela da bancada (localhost)."})
+        cliente = self.painel.termica.cliente if self.painel.termica else None
+        if cliente is None:
+            return self.json(503, {"erro": "Painel aberto sem câmera."})
+        try:
+            if rota == "/api/produtos":
+                return self.json(200, cliente.salvar_produto(corpo))
+            ident = rota[len("/api/produtos/"):-len("/apagar")]
+            if not NOME_PRODUTO.fullmatch(ident):
+                return self.json(400, {"erro": "Produto inválido."})
+            if corpo.get("confirmo") is not True:
+                return self.json(400, {"erro": "Falta a confirmação."})
+            return self.json(200, cliente.apagar_produto(ident))
+        except CameraErro as erro:
+            self.json(erro.codigo if erro.codigo in (400, 404) else 502, {"erro": str(erro)})
+
     def do_POST(self):
         rota = urlsplit(self.path).path
-        if rota not in ("/api/iniciar", "/api/parar", "/api/rearmar"):
+        de_produto = rota == "/api/produtos" or (rota.startswith("/api/produtos/") and rota.endswith("/apagar"))
+        if rota not in ("/api/iniciar", "/api/parar", "/api/rearmar") and not de_produto:
             return super().do_POST()
         # Exigir JSON e a mesma origem impede comandos disparados por outro site
         if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
@@ -522,7 +568,7 @@ class PaginaPainel(servidor.Pagina):
             return self.json(403, {"erro": "Origem não permitida."})
         try:
             tamanho = int(self.headers.get("Content-Length", ""))
-            if not 0 < tamanho <= 2000:
+            if not 0 < tamanho <= (TAMANHO_PRODUTO if de_produto else 2000):
                 raise ValueError
             corpo = json.loads(self.rfile.read(tamanho))
             if not isinstance(corpo, dict):
@@ -531,6 +577,8 @@ class PaginaPainel(servidor.Pagina):
             self.close_connection = True
             return self.json(400, {"erro": "Pedido inválido."})
 
+        if de_produto:
+            return self.produtos_post(rota, corpo)
         if rota == "/api/parar":     # parar e aceito de qualquer lugar
             print(f"STOP pedido por {self.client_address[0]}", flush=True)
             self.painel.parar()
@@ -549,7 +597,10 @@ class PaginaPainel(servidor.Pagina):
         sem_camera = corpo.get("sem_camera") is True
         if sem_camera and corpo.get("confirmo_sem_camera") is not True:
             return self.json(400, {"erro": "Falta confirmar o ensaio sem análise térmica."})
-        erro = self.painel.iniciar(tempos, str(corpo.get("rotulo", ""))[:40], sem_camera)
+        produto = corpo.get("produto") or None
+        if produto is not None and not (isinstance(produto, str) and NOME_PRODUTO.fullmatch(produto)):
+            return self.json(400, {"erro": "Produto inválido."})
+        erro = self.painel.iniciar(tempos, str(corpo.get("rotulo", ""))[:40], sem_camera, None if sem_camera else produto)
         if erro:
             return self.json(409, {"erro": erro})
         self.json(200, {})

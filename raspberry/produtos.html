@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Produtos e regiões térmicas</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light;
+  --fundo: #f3f3f1; --sup: #fcfcfb; --tx1: #0b0b0b; --tx2: #52514e;
+  --grade: #e4e3df; --eixo: #b5b3ac;
+  --azul: #2a78d6; --verde: #137a54; --amarelo: #8a5a00; --vermelho: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --fundo: #111110; --sup: #1a1a19; --tx1: #f0efec; --tx2: #c3c2b7;
+    --grade: #2e2e2b; --eixo: #5c5b56;
+    --azul: #6aa9ee; --verde: #45c796; --amarelo: #e5ad33; --vermelho: #ff8a80;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fundo); color: var(--tx1); font: 15px/1.4 system-ui, sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 10px 12px 24px; }
+h1 { font-size: 18px; margin: 0; }
+h2 { font-size: 14px; margin: 0 0 8px; color: var(--tx2); }
+button, select, input { font: inherit; color: inherit; background: var(--sup); border: 1px solid var(--eixo); border-radius: 6px; padding: 8px 10px; min-height: 40px; }
+button { cursor: pointer; font-weight: 600; }
+button:disabled { opacity: .45; cursor: default; }
+button.principal { background: var(--azul); border-color: var(--azul); color: var(--sup); }
+button.perigo { color: var(--vermelho); border-color: var(--vermelho); }
+:focus-visible { outline: 3px solid var(--azul); outline-offset: 2px; }
+a { color: var(--azul); }
+label { color: var(--tx2); font-size: 13px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cartao { background: var(--sup); border: 1px solid var(--grade); border-radius: 8px; padding: 12px; margin-top: 10px; min-width: 0; }
+.linha { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.menor { color: var(--tx2); font-size: 13px; }
+.erro { color: var(--vermelho); font-weight: 600; }
+.ok { color: var(--verde); font-weight: 600; }
+.duas { display: grid; grid-template-columns: minmax(0, 660px) minmax(0, 1fr); gap: 12px; align-items: start; }
+#quadro { position: relative; width: 100%; max-width: 640px; aspect-ratio: 4 / 3; background: #000; border-radius: 6px; overflow: hidden; touch-action: none; user-select: none; }
+#quadro img { width: 100%; height: 100%; display: block; }
+#quadro svg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+#msgImg { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; text-align: center; padding: 12px; pointer-events: none; }
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; font-size: 12px; color: var(--tx2); font-weight: 600; padding: 2px 6px 2px 0; }
+td { padding: 3px 6px 3px 0; vertical-align: middle; }
+td input[type=number] { width: 90px; }
+td input[type=text] { width: 100%; min-width: 90px; }
+tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--azul); padding-left: 6px; }
+input.invalido { border-color: var(--vermelho); }
+.rolagem { overflow-x: auto; }
+[hidden] { display: none !important; }
+@media (max-width: 900px) { .duas { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Produtos e regiões térmicas</h1>
+  <p class="menor"><a href="/">← Painel da bancada</a> · Cada produto guarda as regiões da placa e os limites de temperatura. No painel, escolha o produto antes de iniciar o ensaio.</p>
+
+  <section class="cartao" id="bloqueado" hidden>
+    <p class="erro">Esta página só funciona na tela da bancada (<b>http://localhost:8080/produtos</b>).</p>
+  </section>
+
+  <div id="editor">
+  <section class="cartao">
+    <h2>Produto</h2>
+    <div class="linha">
+      <label>Produtos salvos <select id="lista"></select></label>
+      <button id="novo">Novo produto</button>
+      <button id="apagar" class="perigo" disabled>Apagar</button>
+    </div>
+    <div class="linha" style="margin-top:10px">
+      <label style="flex:1 1 220px">Nome do produto <input id="nome" maxlength="60" placeholder="Fonte 12 V rev. B"></label>
+      <label>Emissividade <input id="emissividade" type="number" min="0.1" max="1" step="0.01" style="width:110px"></label>
+      <label>Distância (m) <input id="distancia" type="number" min="0.05" max="50" step="0.01" style="width:110px"></label>
+      <label title="Para a métrica de área quente: pixels que passam este valor acima da placa fria">Limiar de ponto quente (°C) <input id="limiar" type="number" min="0.5" max="100" step="0.5" style="width:110px"></label>
+    </div>
+    <label style="margin-top:10px">Observações <input id="descricao" maxlength="300"></label>
+    <p class="menor">O nome identifica o produto: salvar com outro nome cria outro produto. Emissividade e distância ainda <b>não são aplicadas na câmera</b>; ficam registradas no perfil.</p>
+  </section>
+
+  <section class="cartao">
+    <h2>Regiões na imagem da câmera</h2>
+    <div class="duas">
+      <div>
+        <div id="quadro">
+          <img id="img" alt="Imagem térmica ao vivo">
+          <svg id="svg" viewBox="0 0 640 480" preserveAspectRatio="none"></svg>
+          <div id="msgImg">Abrindo a câmera...</div>
+        </div>
+        <p class="menor"><label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="pausa" style="min-height:0;width:20px;height:20px">Pausar a imagem (para desenhar com calma)</label></p>
+      </div>
+      <div>
+        <p class="menor"><b>Arraste na imagem</b> para criar uma região. Arraste uma região para movê-la e o quadrado do canto para mudar o tamanho. A câmera só abre enquanto esta página está aberta.</p>
+        <div class="rolagem"><table id="tabelaRois"></table></div>
+        <p class="menor" id="semRois">Nenhuma região ainda. Sem regiões, só a cena inteira ("cena") pode ter critérios.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="cartao">
+    <h2>Critérios: quando a placa é reprovada</h2>
+    <p class="menor">Cada critério vale para uma região e uma etapa. Reprova se a medida ficar acima do máximo ou abaixo do mínimo. Sem nenhum critério, o ensaio só grava e mede.</p>
+    <div class="rolagem"><table id="tabelaCrit"></table></div>
+    <p><button id="addCrit">Adicionar critério</button></p>
+  </section>
+
+  <section class="cartao">
+    <div class="linha">
+      <button id="salvar" class="principal">Salvar produto</button>
+      <span id="resultado" role="status"></span>
+    </div>
+  </section>
+  </div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const ETAPAS = ["Estabilização", "Rede sem carga", "Rede com carga", "Bateria com carga", "Rede restaurada", "Final sem carga"];
+const METRICAS = {
+  tmax_c: "Temperatura máxima (°C)", tmedia_c: "Temperatura média (°C)",
+  dt_baseline_c: "Subida da média sobre a placa fria (°C)", dtmax_pixel_c: "Maior subida de um ponto (°C)",
+  taxa_c_min: "Taxa de subida (°C/min)", area_quente_px: "Área quente (pixels)",
+};
+const NOME_ROI = /^[A-Za-z0-9_-]{1,30}$/;
+let id = null, rois = [], criterios = [], selecionada = null, sujo = false, lista = [];
+
+function el(pai, tag, texto, classe) {
+  const e = document.createElement(tag);
+  if (texto !== undefined) e.textContent = texto;
+  if (classe) e.className = classe;
+  pai.appendChild(e);
+  return e;
+}
+function marcarSujo() { sujo = true; $("resultado").textContent = ""; }
+window.addEventListener("beforeunload", e => { if (sujo) { e.preventDefault(); e.returnValue = ""; } });
+
+async function pedir(url, corpo) {
+  const opc = corpo === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) };
+  const r = await fetch(url, { ...opc, signal: AbortSignal.timeout(10000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.erro || r.statusText);
+  return j;
+}
+
+// ------------------------------------------------------------ imagem e regioes
+function nomeNovo() {
+  for (let i = 1; ; i++) if (!rois.some(r => r.nome === "regiao" + i)) return "regiao" + i;
+}
+function ponto(ev) {
+  const b = $("svg").getBoundingClientRect();
+  return [Math.min(640, Math.max(0, Math.round((ev.clientX - b.left) / b.width * 640))),
+          Math.min(480, Math.max(0, Math.round((ev.clientY - b.top) / b.height * 480)))];
+}
+function ns(pai, tag, attrs) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  pai.appendChild(e);
+  return e;
+}
+function desenharSvg() {
+  const svg = $("svg");
+  svg.replaceChildren();
+  rois.forEach((r, i) => {
+    const sel = i === selecionada, cor = sel ? "#ffd400" : "#ffffff";
+    const g = ns(svg, "g", { "data-i": i });
+    ns(g, "rect", { x: r.x0, y: r.y0, width: r.x1 - r.x0, height: r.y1 - r.y0, fill: "rgba(255,255,255,.10)",
+                    stroke: cor, "stroke-width": sel ? 2 : 1, "vector-effect": "non-scaling-stroke", "data-acao": "mover" });
+    const t = ns(g, "text", { x: r.x0 + 4, y: r.y0 + 14, fill: cor, "font-size": 13, "font-family": "system-ui", "pointer-events": "none" });
+    t.textContent = r.nome;
+    if (sel) ns(g, "rect", { x: r.x1 - 7, y: r.y1 - 7, width: 14, height: 14, fill: cor, "data-acao": "tamanho" });
+  });
+  if (rascunho) {
+    const [a, b] = [Math.min(rascunho.x0, rascunho.x1), Math.min(rascunho.y0, rascunho.y1)];
+    ns(svg, "rect", { x: a, y: b, width: Math.abs(rascunho.x1 - rascunho.x0), height: Math.abs(rascunho.y1 - rascunho.y0),
+                      fill: "rgba(255,212,0,.15)", stroke: "#ffd400", "stroke-dasharray": "5 3", "vector-effect": "non-scaling-stroke" });
+  }
+}
+let rascunho = null, arrasto = null;
+$("svg").addEventListener("pointerdown", ev => {
+  ev.preventDefault();
+  try { $("svg").setPointerCapture(ev.pointerId); } catch (_) {}
+  const [x, y] = ponto(ev);
+  const alvo = ev.target.closest("g");
+  if (alvo) {
+    selecionada = Number(alvo.dataset.i);
+    const r = rois[selecionada];
+    arrasto = { acao: ev.target.dataset.acao, x, y, orig: { ...r } };
+    desenharRois();
+  } else {
+    selecionada = null;
+    rascunho = { x0: x, y0: y, x1: x, y1: y };
+    desenharRois();
+  }
+});
+$("svg").addEventListener("pointermove", ev => {
+  const [x, y] = ponto(ev);
+  if (rascunho) { rascunho.x1 = x; rascunho.y1 = y; desenharSvg(); }
+  else if (arrasto) {
+    const r = rois[selecionada], o = arrasto.orig;
+    if (arrasto.acao === "tamanho") {
+      r.x1 = Math.min(640, Math.max(o.x0 + 4, x));
+      r.y1 = Math.min(480, Math.max(o.y0 + 4, y));
+    } else {
+      const dx = Math.min(640 - o.x1, Math.max(-o.x0, x - arrasto.x)), dy = Math.min(480 - o.y1, Math.max(-o.y0, y - arrasto.y));
+      Object.assign(r, { x0: o.x0 + dx, x1: o.x1 + dx, y0: o.y0 + dy, y1: o.y1 + dy });
+    }
+    marcarSujo();
+    desenharSvg();
+  }
+});
+function soltar() {
+  if (rascunho) {
+    const x0 = Math.min(rascunho.x0, rascunho.x1), x1 = Math.max(rascunho.x0, rascunho.x1);
+    const y0 = Math.min(rascunho.y0, rascunho.y1), y1 = Math.max(rascunho.y0, rascunho.y1);
+    rascunho = null;
+    if (x1 - x0 >= 8 && y1 - y0 >= 8) {
+      rois.push({ nome: nomeNovo(), x0, y0, x1, y1 });
+      selecionada = rois.length - 1;
+      marcarSujo();
+    }
+  }
+  arrasto = null;
+  desenharRois();
+}
+$("svg").addEventListener("pointerup", soltar);
+$("svg").addEventListener("pointercancel", soltar);
+
+function nomeInvalido(r, i) {
+  return !NOME_ROI.test(r.nome) || r.nome === "cena" || rois.some((o, j) => j !== i && o.nome === r.nome);
+}
+function desenharRois() {
+  desenharSvg();
+  const t = $("tabelaRois");
+  t.replaceChildren();
+  $("semRois").hidden = rois.length > 0;
+  if (rois.length) {
+    const cab = el(t, "tr");
+    ["Nome", "Posição (x0, y0, x1, y1)", ""].forEach(h => el(cab, "th", h));
+  }
+  rois.forEach((r, i) => {
+    const tr = el(t, "tr", undefined, i === selecionada ? "sel" : "");
+    const n = el(el(tr, "td"), "input");
+    Object.assign(n, { type: "text", value: r.nome, maxLength: 30, title: "Letras, números, - e _" });
+    n.className = nomeInvalido(r, i) ? "invalido" : "";
+    n.onfocus = () => { selecionada = i; desenharSvg(); };
+    n.oninput = () => {
+      const antigo = r.nome;
+      r.nome = n.value;
+      n.className = nomeInvalido(r, i) ? "invalido" : "";
+      criterios.forEach(c => { if (c.roi === antigo) c.roi = r.nome; });
+      marcarSujo();
+      desenharSvg();
+      desenharCriterios();
+    };
+    el(el(tr, "td"), "span", `${r.x0}, ${r.y0}, ${r.x1}, ${r.y1}`, "menor");
+    const ap = el(el(tr, "td"), "button", "Remover", "perigo");
+    ap.onclick = () => {
+      const nome = r.nome;
+      rois.splice(i, 1);
+      criterios = criterios.filter(c => c.roi !== nome);
+      selecionada = null;
+      marcarSujo();
+      desenharRois();
+      desenharCriterios();
+    };
+  });
+}
+
+// ------------------------------------------------------------ criterios
+function desenharCriterios() {
+  const t = $("tabelaCrit");
+  t.replaceChildren();
+  if (!criterios.length) { el(el(t, "tr"), "td", "Nenhum critério: o ensaio só grava e mede.", "menor"); return; }
+  const cab = el(t, "tr");
+  ["Região", "Etapa", "Medida", "Mínimo", "Máximo", ""].forEach(h => el(cab, "th", h));
+  criterios.forEach((c, i) => {
+    const tr = el(t, "tr");
+    const regiao = el(el(tr, "td"), "select");
+    for (const nome of [...rois.map(r => r.nome), "cena"]) regiao.add(new Option(nome === "cena" ? "cena (imagem inteira)" : nome, nome));
+    if (![...regiao.options].some(o => o.value === c.roi)) regiao.add(new Option(c.roi + " (inexistente)", c.roi));
+    regiao.value = c.roi;
+    regiao.onchange = () => { c.roi = regiao.value; marcarSujo(); };
+    const etapa = el(el(tr, "td"), "select");
+    etapa.add(new Option("Todas as etapas", "todas"));
+    ETAPAS.forEach((nome, k) => etapa.add(new Option(`${k + 1}. ${nome}`, String(k))));
+    etapa.value = String(c.etapa);
+    etapa.onchange = () => { c.etapa = etapa.value === "todas" ? "todas" : Number(etapa.value); marcarSujo(); };
+    const metrica = el(el(tr, "td"), "select");
+    for (const k in METRICAS) metrica.add(new Option(METRICAS[k], k));
+    metrica.value = c.metrica;
+    metrica.onchange = () => { c.metrica = metrica.value; marcarSujo(); };
+    for (const lado of ["min", "max"]) {
+      const e = el(el(tr, "td"), "input");
+      Object.assign(e, { type: "number", step: "any", value: c[lado] ?? "", title: lado === "min" ? "Reprova abaixo disto" : "Reprova acima disto" });
+      e.oninput = () => { c[lado] = e.value === "" ? null : Number(e.value); marcarSujo(); };
+    }
+    const ap = el(el(tr, "td"), "button", "Remover", "perigo");
+    ap.onclick = () => { criterios.splice(i, 1); marcarSujo(); desenharCriterios(); };
+  });
+}
+$("addCrit").onclick = () => {
+  criterios.push({ roi: rois.length ? rois[selecionada ?? 0].nome : "cena", etapa: "todas", metrica: "tmax_c", min: null, max: null });
+  marcarSujo();
+  desenharCriterios();
+};
+
+// ------------------------------------------------------------ produto
+function limpar() {
+  id = null; rois = []; criterios = []; selecionada = null; sujo = false;
+  $("nome").value = ""; $("descricao").value = "";
+  $("emissividade").value = 0.95; $("distancia").value = 0.3; $("limiar").value = 5;
+  $("resultado").textContent = "";
+  $("apagar").disabled = true;
+  desenharRois();
+  desenharCriterios();
+}
+function carregarDados(d, ident) {
+  id = ident;
+  $("nome").value = d.nome || "";
+  $("descricao").value = d.descricao || "";
+  const cam = d.camera || {};
+  $("emissividade").value = cam.emissividade ?? 0.95;
+  $("distancia").value = cam.distancia_m ?? 0.3;
+  $("limiar").value = d.limiar_ponto_quente_c ?? 5;
+  rois = Object.entries(d.rois || {}).map(([nome, [x0, y0, x1, y1]]) => ({ nome, x0, y0, x1, y1 }));
+  criterios = (d.criterios || []).map(c => ({ roi: c.roi, etapa: c.etapa ?? "todas", metrica: c.metrica, min: c.min ?? null, max: c.max ?? null }));
+  selecionada = null; sujo = false;
+  $("resultado").textContent = "";
+  $("apagar").disabled = false;
+  desenharRois();
+  desenharCriterios();
+}
+async function carregarLista(escolher) {
+  lista = await pedir("/api/produtos");
+  $("lista").replaceChildren(new Option("— escolha um produto —", ""));
+  for (const p of lista) $("lista").add(new Option(p.erros.length ? `${p.nome} (com erro)` : `${p.nome} · ${p.n_rois} regiões`, p.id));
+  $("lista").value = escolher || "";
+}
+function confirmarPerda() { return !sujo || confirm("Há alterações não salvas. Descartar?"); }
+$("lista").onchange = async () => {
+  const novo = $("lista").value;
+  if (!confirmarPerda()) { $("lista").value = id || ""; return; }
+  if (!novo) { limpar(); return; }
+  try { carregarDados(await pedir("/api/produtos/" + encodeURIComponent(novo)), novo); }
+  catch (e) { $("resultado").className = "erro"; $("resultado").textContent = e.message; }
+};
+$("novo").onclick = () => { if (confirmarPerda()) { limpar(); $("lista").value = ""; } };
+for (const campo of ["nome", "descricao", "emissividade", "distancia", "limiar"]) $(campo).oninput = marcarSujo;
+
+function montar() {
+  const dados = { nome: $("nome").value.trim(), descricao: $("descricao").value, rois: {}, criterios: [],
+                  camera: { emissividade: Number($("emissividade").value), distancia_m: Number($("distancia").value) },
+                  limiar_ponto_quente_c: Number($("limiar").value) };
+  if (!dados.nome) throw new Error("Informe o nome do produto.");
+  rois.forEach((r, i) => {
+    if (nomeInvalido(r, i)) throw new Error(`Nome de região inválido ou repetido: "${r.nome}" (letras, números, - e _; "cena" é reservado).`);
+    dados.rois[r.nome] = [r.x0, r.y0, r.x1, r.y1];
+  });
+  criterios.forEach((c, i) => {
+    if (c.min === null && c.max === null) throw new Error(`Critério ${i + 1}: informe o mínimo e/ou o máximo.`);
+    if (c.min !== null && c.max !== null && c.min > c.max) throw new Error(`Critério ${i + 1}: o mínimo é maior que o máximo.`);
+    const o = { roi: c.roi, etapa: c.etapa, metrica: c.metrica };
+    if (c.min !== null) o.min = c.min;
+    if (c.max !== null) o.max = c.max;
+    dados.criterios.push(o);
+  });
+  return dados;
+}
+$("salvar").onclick = async () => {
+  const r = $("resultado");
+  try {
+    const dados = montar();
+    const existe = lista.find(p => p.nome === dados.nome && p.id !== id);
+    if (existe && !confirm(`Já existe o produto "${existe.nome}". Substituir?`)) return;
+    $("salvar").disabled = true;
+    const j = await pedir("/api/produtos", dados);
+    id = j.id; sujo = false;
+    await carregarLista(id);
+    $("apagar").disabled = false;
+    r.className = "ok"; r.textContent = `Produto "${dados.nome}" salvo.`;
+  } catch (e) { r.className = "erro"; r.textContent = e.message; }
+  $("salvar").disabled = false;
+};
+$("apagar").onclick = async () => {
+  if (!id || !confirm(`Apagar o produto "${$("nome").value}"? Os ensaios já feitos não mudam.`)) return;
+  try {
+    await pedir(`/api/produtos/${encodeURIComponent(id)}/apagar`, { confirmo: true });
+    limpar();
+    await carregarLista("");
+    $("resultado").className = "ok"; $("resultado").textContent = "Produto apagado.";
+  } catch (e) { $("resultado").className = "erro"; $("resultado").textContent = e.message; }
+};
+
+// ------------------------------------------------------------ imagem ao vivo
+let urlImagem = null;
+async function previa() {
+  let espera = 400;
+  if (!document.hidden && !$("pausa").checked) {
+    try {
+      const r = await fetch("/api/camera/previa?t=" + Date.now(), { signal: AbortSignal.timeout(8000) });
+      if (r.ok) {
+        const novo = URL.createObjectURL(await r.blob());
+        $("img").src = novo;
+        if (urlImagem) URL.revokeObjectURL(urlImagem);
+        urlImagem = novo;
+        $("msgImg").hidden = true;
+      } else {
+        const j = await r.json().catch(() => ({}));
+        $("msgImg").hidden = false;
+        $("msgImg").textContent = j.abrindo ? "Abrindo a câmera..." : (j.erro || "Sem imagem da câmera.");
+        espera = 1500;
+      }
+    } catch (_) { $("msgImg").hidden = false; $("msgImg").textContent = "Sem resposta do painel."; espera = 2000; }
+  }
+  setTimeout(previa, espera);
+}
+
+async function iniciar() {
+  try {
+    await carregarLista("");
+  } catch (e) {
+    $("editor").hidden = true;
+    $("bloqueado").hidden = false;
+    $("bloqueado").querySelector("p").textContent = e.message.includes("localhost") ? "Esta página só funciona na tela da bancada (http://localhost:8080/produtos)." : e.message;
+    return;
+  }
+  limpar();
+  previa();
+}
+iniciar();
+</script>
+</body>
+</html>

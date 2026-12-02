@@ -47,6 +47,14 @@ bancada.**
 - Ao lado de cada CSV analisado fica um `.termica.json` com o nome da gravação e o resultado.
 - A imagem aparece no painel durante a gravação, inclusive pela rede.
 
+#### Produtos
+
+Em **Produtos e regiões térmicas** (`/produtos`, só na tela da bancada) você desenha as regiões sobre a imagem ao
+vivo da câmera, define os critérios (temperatura máxima, subida sobre a placa fria, taxa em °C/min...) e salva por
+produto. No painel, escolha o produto antes de iniciar: o resultado passa a ser aprovado ou reprovado pelos
+critérios dele, e o nome do produto fica registrado ao lado do CSV. Sem produto, o ensaio só grava e mede.
+Os limites precisam sair de ensaios com placas boas: o editor não os sugere.
+
 ## Página de resultados
 
 Mostra em gráficos o CSV gerado pelo firmware (opção `5`). Roda no Raspberry Pi só com o Python 3: não precisa de internet nem de bibliotecas extras.

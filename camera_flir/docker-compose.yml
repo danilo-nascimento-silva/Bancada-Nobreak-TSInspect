@@ -10,8 +10,10 @@ x-comum: &comum
     - ./modos:/app/modos:ro
     - ./servidor:/app/servidor:ro
     - ./receitas:/app/receitas:ro
+    - ./produtos:/app/produtos      # perfis por produto: o servico grava aqui
   environment:
     SAIDA: /ensaios
+    PASTA_PRODUTOS: /app/produtos
     PORTA_WEB: "${PORTA_WEB:-8000}"
     CAMERA_FALSA: "${CAMERA_FALSA:-}"           # 1 = camera sintetica (teste)
     FRAME_INTERVALO_S: "${FRAME_INTERVALO_S:-1.0}"

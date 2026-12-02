@@ -14,8 +14,9 @@ import cv2
 from flask import Flask, Response, jsonify, request, send_from_directory
 
 from ensaio.camera import Gravador, GravadorFalso
+from ensaio import produtos
 from ensaio.imagem import jpeg
-from ensaio.sessao import CameraErro, Ocupada, SemSessao, Servico
+from ensaio.sessao import CameraErro, Ocupada, SemImagem, SemSessao, Servico
 from .gerente import Historico
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -71,7 +72,8 @@ def criar_app(servico, historico=None):
 
     @app.post("/api/camera/iniciar")
     def camera_iniciar():
-        return executar(lambda d: servico.iniciar(str(d.get("placa") or ""), d.get("tempos_ms")))
+        return executar(lambda d: servico.iniciar(str(d.get("placa") or ""), d.get("tempos_ms"),
+                                                  d.get("produto") or None))
 
     @app.post("/api/camera/dados")
     def camera_dados():
@@ -90,6 +92,51 @@ def criar_app(servico, historico=None):
             return _jpg(jpeg(cv2.imread(caminho, cv2.IMREAD_UNCHANGED)))
         except (FileNotFoundError, OSError) as e:
             return _erro(str(e), 404)
+
+    @app.get("/api/camera/previa")
+    def camera_previa():
+        """Imagem ao vivo para enquadrar e desenhar regioes; abre a camera sob demanda."""
+        try:
+            raw = servico.previa()
+            return _jpg(jpeg(raw, None, request.args.get("lo", type=float), request.args.get("hi", type=float)))
+        except SemImagem as e:
+            return jsonify({"erro": str(e), "abrindo": True}), 503
+        except CameraErro as e:
+            return _erro(str(e), 502)
+
+    @app.get("/api/camera/produtos")
+    def produtos_listar():
+        return jsonify(produtos.listar())
+
+    @app.get("/api/camera/produtos/<ident>")
+    def produtos_ler(ident):
+        try:
+            return jsonify(produtos.ler(ident))
+        except FileNotFoundError:
+            return _erro("produto inexistente", 404)
+        except ValueError as e:
+            return _erro(str(e), 400)
+
+    @app.post("/api/camera/produtos")
+    def produtos_salvar():
+        try:
+            return jsonify({"id": produtos.salvar(corpo())})
+        except ValueError as e:
+            return _erro(str(e), 400)
+        except OSError as e:
+            return _erro(str(e), 500)
+
+    @app.post("/api/camera/produtos/<ident>/apagar")
+    def produtos_apagar(ident):
+        try:
+            produtos.apagar(ident)
+            return jsonify({})
+        except FileNotFoundError:
+            return _erro("produto inexistente", 404)
+        except ValueError as e:
+            return _erro(str(e), 400)
+        except OSError as e:
+            return _erro(str(e), 500)
 
     @app.get("/")
     def index():

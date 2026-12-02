@@ -12,13 +12,15 @@ import threading
 import time
 from datetime import datetime
 
-from . import analise, config, receita as rc
+from . import analise, config, produtos, receita as rc
 from .registro import Registro
 
 ESPERA_PRIMEIRO_FRAME_S = 10.0
 SEM_CONTATO_S = 20.0
 DURACAO_MAX_S = 3600.0       # limita o disco ocupado por um ensaio esquecido em pausa
 FRAME_VELHO_S = 6.0
+PREVIA_OCIOSA_S = 12.0       # fecha a camera da pre-visualizacao sem pedidos por este tempo
+PREVIA_ESPERA_S = 15.0       # abrir a camera para a pre-visualizacao
 RECEITA = "painel"
 COM_POS_ROLL = ("TEST_FINISHED", "TEST_ABORTED")
 RESULTADOS = COM_POS_ROLL + ("CANCELADO", "INTERROMPIDO", "CAMERA_FALHOU")
@@ -34,6 +36,10 @@ class CameraErro(Exception):
 
 class SemSessao(Exception):
     pass
+
+
+class SemImagem(Exception):
+    """A pre-visualizacao ainda nao tem imagem (a camera esta abrindo ou falhou)."""
 
 
 class _Sessao:
@@ -55,14 +61,23 @@ class Servico:
         self.lock = threading.RLock()
         self.sessao = None
         self.ultima = None       # resumo da ultima sessao encerrada
+        self._previa = None      # gravador aberto so para a pre-visualizacao
+        self._previa_pedido = 0.0
+        self._previa_erro = None
+        self._previa_erro_em = 0.0
+        self._abrindo_previa = False
+        self._trava_camera = threading.Lock()    # so um abre a camera por vez
         threading.Thread(target=self._vigiar, daemon=True).start()
 
     # ------------------------------------------------------------ comandos
-    def iniciar(self, placa, tempos_ms):
+    def iniciar(self, placa, tempos_ms, produto=None):
         if not (isinstance(tempos_ms, list) and len(tempos_ms) == 6
                 and all(type(t) is int and 0 < t <= 900000 for t in tempos_ms)):
             raise ValueError("tempos_ms: lista de 6 inteiros em milissegundos")
-        r = rc.carregar(RECEITA)
+        try:
+            r = produtos.carregar(produto) if produto else rc.carregar(RECEITA)
+        except FileNotFoundError:
+            raise ValueError("produto inexistente: %s" % produto)
         r["etapas_ms"] = tempos_ms
         if sum(tempos_ms) <= 60000:      # ensaio curto: mais imagens por etapa
             r["camera"]["intervalo_s"] = min(r["camera"]["intervalo_s"], 0.5)
@@ -71,9 +86,11 @@ class Servico:
                 raise Ocupada("a camera ainda esta em outra gravacao")
             s = self.sessao = _Sessao()
         try:
-            s.gravador = self.criar_gravador()
-            s.gravador.intervalo_s = r["camera"]["intervalo_s"]
-            s.gravador.iniciar()
+            with self._trava_camera:
+                self._fechar_previa()
+                s.gravador = self.criar_gravador()
+                s.gravador.intervalo_s = r["camera"]["intervalo_s"]
+                s.gravador.iniciar()
             placa = "".join(c if c.isascii() and c.isalnum() else "-" for c in (placa or "")).strip("-")[:30]
             pasta, inicio = s.gravador.comecar_gravacao("ensaio" + ("_" + placa if placa else ""))
             limite = time.monotonic() + ESPERA_PRIMEIRO_FRAME_S
@@ -86,6 +103,7 @@ class Servico:
             registro = Registro(s.gravador, pasta)
             meta = {"test_id": "ensaio", "placa": placa or None, "inicio": inicio.isoformat(timespec="seconds"),
                     "esp32": "painel", "camera": self.nome_camera, "receita": r, "conversao": config.CONVERSAO,
+                    "produto": r.get("nome") if produto else None,
                     "resultado": None, "veredito": None}
             registro.metadados(meta)
         except Exception as e:
@@ -100,7 +118,7 @@ class Servico:
             s.id = os.path.basename(pasta)
             s.inicio = s.contato = time.monotonic()
             s.fase = "gravando"
-        return {"sessao": s.id, "pre_roll_s": r["camera"]["pre_roll_s"]}
+        return {"sessao": s.id, "pre_roll_s": r["camera"]["pre_roll_s"], "produto": r.get("nome") if produto else None}
 
     def dados(self, sessao, eventos=(), telemetria=()):
         """Registra o que o painel recebeu. atraso_ms: idade do dado ao ser enviado."""
@@ -136,7 +154,7 @@ class Servico:
             s = self.sessao
             e = {"sessao": s.id if s else None, "fase": s.fase if s else "ocioso", "erro": None,
                  "frames": None, "frame": None, "idade_frame_s": None, "descartados": None,
-                 "ultima": self.ultima}
+                 "ultima": self.ultima, "previa": self._previa is not None}
             g = s.gravador if s else None
             if g is not None:
                 e.update(erro=g.erro, frames=g.n, frame=g.ultimo, descartados=g.descartados,
@@ -151,10 +169,73 @@ class Servico:
                 return None
             return os.path.join(s.pasta, "frames", s.gravador.ultimo["arquivo"])
 
+    # ------------------------------------------------------------ pre-visualizacao
+    def previa(self):
+        """Frame bruto mais recente para enquadrar e desenhar regioes, sem gravar.
+
+        Abre a camera sob demanda e a fecha quando os pedidos param. Durante uma
+        gravacao usa a propria gravacao. Levanta SemImagem enquanto abre.
+        """
+        with self.lock:
+            s = self.sessao
+            if s:
+                g = s.gravador
+            else:
+                self._previa_pedido = time.monotonic()
+                repetir = self._previa_erro is None or time.monotonic() - self._previa_erro_em > 5.0
+                if self._previa is None and not self._abrindo_previa and repetir:
+                    self._abrindo_previa = True
+                    self._previa_erro = None
+                    threading.Thread(target=self._abrir_previa, daemon=True).start()
+                g = self._previa
+            erro = self._previa_erro
+        if erro and g is None:
+            raise CameraErro(erro)
+        if g is None or g.vivo is None:
+            raise SemImagem("abrindo a camera...")
+        if g.idade_vivo_s() > FRAME_VELHO_S:
+            raise CameraErro("a camera parou de enviar imagens")
+        return g.vivo[0]
+
+    def _abrir_previa(self):
+        g = None
+        try:
+            with self._trava_camera:
+                with self.lock:
+                    if self.sessao:
+                        return
+                g = self.criar_gravador()
+                g.iniciar()
+                limite = time.monotonic() + PREVIA_ESPERA_S
+                while g.vivo is None:
+                    if g.erro or time.monotonic() > limite:
+                        raise CameraErro(g.erro or "a camera abriu, mas nao entregou imagem valida")
+                    time.sleep(0.05)
+                with self.lock:
+                    if self.sessao:
+                        raise CameraErro("a camera foi usada por uma gravacao")
+                    self._previa = g
+                g = None
+        except Exception as e:
+            with self.lock:
+                self._previa_erro, self._previa_erro_em = str(e), time.monotonic()
+        finally:
+            self._liberar(g)
+            with self.lock:
+                self._abrindo_previa = False
+
+    def _fechar_previa(self):
+        with self.lock:
+            g, self._previa = self._previa, None
+        self._liberar(g)
+
     # ------------------------------------------------------------ internos
     def _vigiar(self):
         while True:
             time.sleep(0.5)
+            if self._previa is not None and time.monotonic() - self._previa_pedido > PREVIA_OCIOSA_S:
+                with self._trava_camera:
+                    self._fechar_previa()
             with self.lock:
                 s = self.sessao
                 if not s or s.fase != "gravando":
