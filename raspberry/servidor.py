@@ -24,6 +24,43 @@ CABECALHO = (
 CABECALHO_OK = CABECALHO + ",ent_ok,sai_ok,bat_ok"   # firmware com validade por sensor
 CABECALHO_EV = CABECALHO_OK + ",evento"              # firmware com pausa e emergencia
 
+# Leitura acima disso e impossivel nesta bancada (quadro corrompido do PZEM, por exemplo).
+# Sensor: (primeira coluna, zeros gravados quando nao ha leitura, coluna _ok)
+LIMITES = {"V": 300.0, "A": 100.0, "W": 30000.0, "Hz": 70.0}
+SENSORES = {
+    "ent": (4, ["0.0", "0.000", "0.0", "0.000", "0.0", "0.00"], 20),
+    "sai": (10, ["0.0", "0.000", "0.0", "0.000", "0.0", "0.00"], 21),
+    "bat": (16, ["0.000", "0.000", "0.00", "0"], 22),
+}
+
+
+def _impossivel(campos, cabecalho, primeira, n):
+    for nome, valor in zip(cabecalho[primeira:primeira + n], campos[primeira:primeira + n]):
+        limite = LIMITES.get(nome.split("_", 1)[1])
+        if limite is not None and valor and abs(float(valor)) > limite:
+            return True
+    return False
+
+
+def descartar_leituras_impossiveis(linhas):
+    """Marca como sem leitura (_ok=0, zeros) o sensor com valor impossivel.
+
+    So vale para CSV com coluna _ok; devolve as linhas e quantos sensores foram marcados.
+    """
+    cabecalho = linhas[0].split(",")
+    if "ent_ok" not in cabecalho:
+        return linhas, 0
+    saida, marcados = [linhas[0]], 0
+    for linha in linhas[1:]:
+        campos = linha.split(",")
+        for primeira, zeros, coluna_ok in SENSORES.values():
+            if _impossivel(campos, cabecalho, primeira, len(zeros)):
+                campos[primeira:primeira + len(zeros)] = zeros
+                campos[coluna_ok] = "0"
+                marcados += 1
+        saida.append(",".join(campos))
+    return saida, marcados
+
 
 def validar_csv(texto):
     """Devolve o CSV normalizado ou levanta ValueError."""
@@ -42,6 +79,9 @@ def validar_csv(texto):
                 raise ValueError(f"Linha {n}: valor invalido.")
         if not all(campos[:4]):
             raise ValueError(f"Linha {n}: tempo, etapa, rede ou carga vazio.")
+    linhas, marcados = descartar_leituras_impossiveis(linhas)
+    if marcados:
+        print(f"CSV: {marcados} leitura(s) impossivel(is) marcada(s) como sem leitura.", flush=True)
     return "\n".join(linhas) + "\n"
 
 
